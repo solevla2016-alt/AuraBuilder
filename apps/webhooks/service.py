@@ -18,11 +18,10 @@ import hashlib
 import hmac
 import json
 import logging
-import urllib.error
-import urllib.request
 
 from django.utils import timezone
 
+from . import network
 from .models import (
     MAX_ATTEMPTS,
     MAX_DELIVERIES,
@@ -89,19 +88,18 @@ def _post(url: str, body: bytes, headers: dict) -> tuple[int | None, str]:
 
     Разделено с send() ради тестов: проверять подпись и разбор ответа
     можно, не поднимая настоящий HTTP-сервер.
+
+    Адрес проверяется и здесь, а не только при сохранении: за время
+    между настройкой вебхука DNS мог измениться (DNS rebinding), и
+    запрос ушёл бы внутрь сети.
     """
 
-    request = urllib.request.Request(url, data=body, headers=headers,
-                                     method='POST')
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            return response.status, ''
-    except urllib.error.HTTPError as e:
-        # HTTPError — это тоже ответ: сервис жив, но отказался принять.
-        return e.code, f'HTTP {e.code}: {e.reason}'[:300]
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        reason = getattr(e, 'reason', e)
-        return None, f'нет связи: {reason}'[:300]
+        return network.post(url, body, headers, TIMEOUT)
+    except network.AddressError as error:
+        # Доставка не удалась по понятной причине — она должна попасть
+        # в журнал как ошибка, а не оборвать обработку события.
+        return None, f'адрес отклонён: {error}'[:300]
 
 
 def send(delivery: WebhookDelivery) -> bool:

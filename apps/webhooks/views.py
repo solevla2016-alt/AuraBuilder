@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import uuid
-from urllib.parse import urlparse
 
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -29,6 +28,7 @@ from accounts.serializers import audit
 from projects.models import Project, ProjectEvent
 
 from .models import MAX_WEBHOOKS, Webhook, new_secret
+from .network import AddressError, check_url
 from .service import send
 
 EVENT_KINDS = {value for value, _label in ProjectEvent.KIND_CHOICES}
@@ -99,12 +99,14 @@ def _clean_url(raw) -> tuple[str | None, Response | None]:
             {'detail': 'Адрес — не длиннее 500 символов.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    parsed = urlparse(url)
-    # Только http(s): file:// и ftp:// означали бы, что «вебхук» читает
-    # файлы или ходит по чужим протоколам от имени платформы.
-    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+    # Проверяется не только схема, но и адреса, в которые разрешается
+    # имя. Иначе вебхуком можно было бы сходить на 127.0.0.1:8000 или на
+    # метаданные облака от имени платформы (SSRF).
+    try:
+        check_url(url)
+    except AddressError as error:
         return None, Response(
-            {'detail': 'Адрес должен начинаться с http:// или https://.'},
+            {'detail': str(error)},
             status=status.HTTP_400_BAD_REQUEST,
         )
     return url, None

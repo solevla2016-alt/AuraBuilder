@@ -280,7 +280,7 @@ jobs:
         run: >-
           python manage.py test projects accounts data_sources
           component_library deploying publications billing secretstore
-          telegram logic maintenance --verbosity 2
+          telegram logic maintenance webhooks --verbosity 2
 
       # Живой Valkey проверяет то, чего не видно на LocMemCache:
       # настройки действительно доходят до сервера, а счётчик попыток
