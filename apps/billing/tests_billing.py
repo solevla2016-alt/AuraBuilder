@@ -308,6 +308,9 @@ class SubscriptionApiTests(TestCase):
         })
         self.assertEqual(len(body['plans']), 4)
         self.assertTrue(body['billing_enabled'])
+        # Оплата не подключена: интерфейс не должен показывать кнопки
+        # смены тарифа, которые ведут в 402.
+        self.assertFalse(body['payments_enabled'])
         self.assertEqual(
             body['usage']['projects'], {'used': 0, 'limit': 1},
         )
@@ -341,6 +344,18 @@ class SubscriptionApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()['reason'], 'billing_disabled')
 
+    def test_cloud_refuses_plan_change_without_payment(self):
+        # Пока оплаты нет, смена тарифа выдавала бы платные возможности
+        # бесплатно. Отказ — 402, а не молчаливое применение.
+        response = self.client.post(
+            '/api/billing/subscription/change/', {'plan': 'start'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 402)
+        self.assertEqual(response.json()['reason'], 'payment_required')
+        self.assertFalse(Subscription.objects.filter(user=self.user).exists())
+
+    @override_settings(PAYMENTS_ENABLED=True)
     def test_change_plan_applies_immediately(self):
         response = self.client.post(
             '/api/billing/subscription/change/', {'plan': 'start'},

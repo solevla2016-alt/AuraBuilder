@@ -8,7 +8,8 @@
  *
  * Оплата здесь не подключена сознательно: смена тарифа — решение
  * платформы, а платёжный провайдер появится отдельным этапом. Поэтому
- * экран не делает вид, что списывает деньги, и пишет об этом прямо.
+ * экран не делает вид, что списывает деньги: пока оплаты нет, кнопки
+ * смены тарифа не показываются, иначе они вели бы в 402.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -40,7 +41,8 @@ export function SubscriptionScreen({ onBack }: { onBack: () => void }) {
   }, [load]);
 
   async function choose(plan: PlanOption) {
-    if (busy || !data || plan.code === data.plan.code) return;
+    if (busy || !data || !data.payments_enabled) return;
+    if (plan.code === data.plan.code) return;
     setBusy(true);
     setError(null);
     try {
@@ -140,6 +142,13 @@ export function SubscriptionScreen({ onBack }: { onBack: () => void }) {
               <h2 id="plans-title" className="billing__heading">
                 Тарифы
               </h2>
+              {data.payments_enabled ? null : (
+                <p className="billing__note" role="status">
+                  Оплата ещё не подключена, поэтому сменить тариф из
+                  кабинета нельзя: его назначает администратор платформы.
+                  Кнопки появятся вместе с оплатой.
+                </p>
+              )}
               <div className="billing__plans">
                 {data.plans.map((plan) => (
                   <article
@@ -164,28 +173,39 @@ export function SubscriptionScreen({ onBack }: { onBack: () => void }) {
                         <li key={line}>{line}</li>
                       ))}
                     </ul>
-                    <button
-                      type="button"
-                      className={
-                        plan.code === data.plan.code
-                          ? 'btn btn--ghost'
-                          : 'btn btn--primary'
-                      }
-                      disabled={busy || plan.code === data.plan.code}
-                      onClick={() => void choose(plan)}
-                    >
-                      {plan.code === data.plan.code ? 'Текущий' : 'Перейти'}
-                    </button>
+                    {data.payments_enabled ? (
+                      <button
+                        type="button"
+                        className={
+                          plan.code === data.plan.code
+                            ? 'btn btn--ghost'
+                            : 'btn btn--primary'
+                        }
+                        disabled={busy || plan.code === data.plan.code}
+                        onClick={() => void choose(plan)}
+                      >
+                        {plan.code === data.plan.code ? 'Текущий' : 'Перейти'}
+                      </button>
+                    ) : (
+                      <p className="billing__plan-note">
+                        {plan.code === data.plan.code
+                          ? 'Текущий тариф'
+                          : 'Назначает администратор'}
+                      </p>
+                    )}
                   </article>
                 ))}
               </div>
             </section>
 
             <p className="billing__note">
-              Оплата подключается отдельным этапом. Сейчас смена тарифа
-              действует сразу и не списывает средства; превышение лимита
-              блокирует только новые проекты и публикации, уже
-              опубликованные сайты продолжают работать.
+              {data.payments_enabled
+                ? 'Смена тарифа применяется сразу; понижение вступает в силу '
+                  + 'в течение суток. Уже опубликованные сайты продолжают '
+                  + 'работать.'
+                : 'Квоты и опубликованные сайты работают как обычно. '
+                  + 'Превышение лимита блокирует только новые проекты и '
+                  + 'публикации.'}
             </p>
           </>
         )}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from django.conf import settings
-from rest_framework import serializers
+from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -101,6 +101,10 @@ class SubscriptionView(APIView):
             # угадывается по коду тарифа: Business там выдаётся всем, и
             # «раз тариф Business — значит облако» было бы неверно.
             'billing_enabled': settings.BILLING_ENABLED,
+            # Смена тарифа без оплаты выдавала бы платные возможности
+            # бесплатно. Фронт по этому флагу не показывает кнопки:
+            # кнопка, которая гарантированно ведёт в 402, — тупик.
+            'payments_enabled': settings.PAYMENTS_ENABLED,
         })
 
 
@@ -128,6 +132,22 @@ class ChangePlanView(APIView):
                     'reason': 'billing_disabled',
                 },
                 status=400,
+            )
+
+        # Платёжного провайдера ещё нет. Без этой проверки любой
+        # пользователь переключался бы на Business бесплатно: платные
+        # возможности выдавались бы без оплаты. Отказ отдельным кодом
+        # 402, чтобы интерфейс и интеграции отличили его от «тариф не
+        # разрешён» и от выключенных тарифов в self-hosted.
+        if not settings.PAYMENTS_ENABLED:
+            return Response(
+                {
+                    'detail': 'Оплата ещё не подключена: тариф меняет '
+                              'администратор платформы. Смена тарифа '
+                              'станет доступна вместе с оплатой.',
+                    'reason': 'payment_required',
+                },
+                status=status.HTTP_402_PAYMENT_REQUIRED,
             )
 
         from .models import Subscription  # локальный импорт против цикла

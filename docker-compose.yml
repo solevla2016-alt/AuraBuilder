@@ -99,6 +99,10 @@ services:
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-cloud}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-}
       BILLING_ENABLED: ${BILLING_ENABLED:-}
+      # Платёжный провайдер. Пока он не подключён, смена тарифа в
+      # облаке закрыта (402): иначе платные возможности выдавались бы
+      # бесплатно. Тарифы и лимиты при этом работают.
+      PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
       WHITENOISE_ENABLED: "1"
       # TLS на локальном стенде нет: редирект на https без него просто
       # ломает доступ. В продакшене значение 1, а сертификат терминирует

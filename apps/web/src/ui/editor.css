@@ -1957,6 +1957,13 @@ select.prop__input option {
   justify-content: center;
 }
 
+.billing__plan-note {
+  margin: 0;
+  color: var(--textSecondary);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
 .billing__note {
   max-width: 720px;
   margin: var(--space-xl) 0 0;

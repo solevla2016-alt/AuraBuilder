@@ -106,6 +106,8 @@ export interface SubscriptionInfo {
   };
   publications: { published: number };
   billing_enabled: boolean;
+  /** Подключён ли платёжный провайдер: без него смена тарифа закрыта. */
+  payments_enabled: boolean;
 }
 
 /**
