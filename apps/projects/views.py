@@ -12,11 +12,18 @@ accounts/permissions.py. Здесь важны две вещи:
 
 from __future__ import annotations
 
+import logging
 import uuid
 
+from django.core.cache import cache
+from django.db import connection
 from django.db.models import Q
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import (
+    api_view,
+    permission_classes,
+    throttle_classes,
+)
 from rest_framework.response import Response
 from django.http import HttpResponse
 from django.utils.http import content_disposition_header
@@ -63,11 +70,65 @@ from .serializers import (
     ProjectSerializer,
 )
 
+logger = logging.getLogger(__name__)
+
+#: Ключ проверки кэша. Отдельный от счётчиков лимитов: health не должен
+#: затирать данные, которые читают другие запросы.
+HEALTH_CACHE_KEY = 'aurabuilder:health'
+
+
+def _database_ready() -> bool:
+    """База отвечает на простой запрос."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT 1')
+            cursor.fetchone()
+    except Exception:
+        # Подробности — в журнал: ответ health публичный, и текст ошибки
+        # драйвера выдал бы адрес и имя базы.
+        logger.exception('health: база данных недоступна')
+        return False
+    return True
+
+
+def _cache_ready() -> bool:
+    """Кэш принимает и отдаёт значение.
+
+    Проверяется именно запись и чтение: соединение с Valkey может быть
+    живым, но сервер — отвечать ошибкой на команды.
+    """
+    try:
+        cache.set(HEALTH_CACHE_KEY, 'ok', 30)
+        return cache.get(HEALTH_CACHE_KEY) == 'ok'
+    except Exception:
+        logger.exception('health: кэш недоступен')
+        return False
+
 
 @api_view(['GET'])
 @permission_classes([])
+# Проверку живости исключаем из лимитов: compose спрашивает её каждые
+# 15 секунд (240 запросов в час), а анонимный лимит — 100 в час. Иначе
+# через полчаса контейнер объявлялся бы больным из-за собственного
+# healthcheck, и nginx не пустил бы к нему трафик.
+@throttle_classes([])
 def health(request):
-    """Проверка живости: редактор спрашивает её перед загрузкой проекта."""
+    """Проверка живости: редактор спрашивает её перед загрузкой проекта.
+
+    Проверяются база и кэш, а не только процесс. После переезда счётчиков
+    в Valkey упавший кэш даёт 500 на каждом запросе, а health без этой
+    проверки продолжал бы отвечать ok, и балансировщик не вывел бы узел.
+    Текст ошибки наружу не отдаётся — только в журнал.
+    """
+    # Обе проверки выполняются всегда: при аварии нужно увидеть в журнале
+    # обе причины сразу, а не чинить их по одной.
+    database_ready = _database_ready()
+    cache_ready = _cache_ready()
+    if not (database_ready and cache_ready):
+        return Response(
+            {'status': 'unavailable'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
     return Response({'status': 'ok'})
 
 

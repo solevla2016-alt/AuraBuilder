@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import OperationalError
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -314,3 +315,57 @@ class ProjectApiTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         project.refresh_from_db()
         self.assertEqual(project.updated_at, first + timedelta(seconds=1))
+
+
+class HealthTests(APITestCase):
+    """Проверка живости должна видеть базу и кэш, а не только процесс.
+
+    Health спрашивает compose каждые 15 секунд. После переезда счётчиков
+    в Valkey упавший кэш даёт 500 на каждом запросе, и проверка, которая
+    этого не замечает, оставляла бы узел «здоровым» при полностью
+    неработающей платформе.
+    """
+
+    def test_reports_ok_when_database_and_cache_are_up(self):
+        response = self.client.get('/api/health/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json(), {'status': 'ok'})
+
+    def test_database_failure_returns_503_and_goes_to_log(self):
+        with patch(
+            'projects.views.connection.cursor',
+            side_effect=OperationalError('connection refused'),
+        ):
+            with self.assertLogs('projects.views', level='ERROR') as logs:
+                response = self.client.get('/api/health/')
+
+        self.assertEqual(
+            response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        # Наружу — только статус: текст ошибки драйвера выдал бы адрес
+        # и имя базы.
+        self.assertEqual(response.json(), {'status': 'unavailable'})
+        self.assertIn('база данных недоступна', '\n'.join(logs.output))
+
+    def test_cache_failure_returns_503_and_goes_to_log(self):
+        with patch(
+            'projects.views.cache.set',
+            side_effect=ConnectionError('valkey is down'),
+        ):
+            with self.assertLogs('projects.views', level='ERROR') as logs:
+                response = self.client.get('/api/health/')
+
+        self.assertEqual(
+            response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        self.assertEqual(response.json(), {'status': 'unavailable'})
+        self.assertIn('кэш недоступен', '\n'.join(logs.output))
+
+    def test_health_is_not_limited_by_anonymous_throttle(self):
+        # 240 запросов в час от compose при анонимном лимите 100 в час:
+        # без исключения контейнер через полчаса становился бы
+        # unhealthy из-за собственной проверки, и nginx перестал бы
+        # пускать к нему трафик.
+        from projects.views import health
+
+        self.assertEqual(health.cls.throttle_classes, [])
