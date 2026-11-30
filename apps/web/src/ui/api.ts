@@ -111,6 +111,22 @@ export interface SubscriptionInfo {
 }
 
 /**
+ * Участник проекта.
+ *
+ * `id` пустой у владельца: он не запись Membership, а поле проекта.
+ * Поэтому удалять и менять ему роль нельзя — интерфейс опирается на
+ * роль, а не на наличие id, но тип честно говорит, что id бывает null.
+ */
+export interface Member {
+  id: number | null;
+  user: number;
+  username: string;
+  email: string;
+  role: string;
+  created_at: string;
+}
+
+/**
  * Проекты пользователя.
  *
  * Раньше идентификатор был зашит в редактор, и он открывал первый
@@ -238,8 +254,25 @@ export const api = {
     request<void>(`/projects/${id}/`, { method: 'DELETE' }),
 
   /** Права текущего пользователя в проекте. */
-  members: (id: string) =>
-    request<{ role: string; username: string }[]>(`/projects/${id}/members/`),
+  members: (id: string) => request<Member[]>(`/projects/${id}/members/`),
+
+  /**
+   * Выдать роль участнику по логину или email.
+   *
+   * Повторный вызов меняет роль, а не создаёт вторую запись: сервер
+   * делает update_or_create. Поэтому отдельного «изменить роль» нет.
+   */
+  addMember: (projectId: string, login: string, role: string) =>
+    request<Member>(`/projects/${projectId}/members/`, {
+      method: 'POST',
+      body: JSON.stringify({ login, role }),
+    }),
+
+  /** Отозвать доступ. Владельца удалить нельзя — сервер ответит 400. */
+  removeMember: (projectId: string, userId: number) =>
+    request<void>(`/projects/${projectId}/members/${userId}/`, {
+      method: 'DELETE',
+    }),
 
   /**
    * Вход по логину или email. Возвращает профиль вместе с токенами,

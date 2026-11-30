@@ -55,7 +55,9 @@ export type IconName =
   | 'tablet'
   | 'phone'
   /** ИИ-помощник: искры как знак подсказки. */
-  | 'sparkles';
+  | 'sparkles'
+  /** Участники проекта: два человека. */
+  | 'users';
 
 const PATHS: Record<IconName, string> = {
   cursor: 'M5 3l14 8-6 1.5L10 19 5 3z',
@@ -97,6 +99,7 @@ const PATHS: Record<IconName, string> = {
   alignRight: 'M4 6h16M11 12h9M7 18h13',
   chart: 'M4 20h16M6 20V11m5 9V5m5 15V8',
   sparkles: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9L18 15z',
+  users: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20v-1a5 5 0 015-5h2a5 5 0 015 5v1M16 4.8a3 3 0 010 5.9M18 20v-1a4.5 4.5 0 00-2-3.7',
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {

@@ -24,21 +24,15 @@ import { ApiError, api } from './api';
 import type { PlanQuota, SubscriptionInfo, UserProfile } from './api';
 import type { Project } from './project';
 import { Icon } from './icons';
+import { ROLE_LABELS } from './roles';
 import { StartPage } from './StartPage';
-
-const ROLE_LABELS: Record<string, string> = {
-  owner: 'Владелец',
-  admin: 'Администратор',
-  editor: 'Редактор',
-  dev: 'Разработчик',
-  viewer: 'Наблюдатель',
-};
 
 export function ProjectListScreen({
   user,
   onOpen,
   onOpenAcademy,
   onOpenSubscription,
+  onOpenMembers,
   onSignOut,
 }: {
   user: UserProfile;
@@ -47,6 +41,11 @@ export function ProjectListScreen({
   onOpenAcademy: () => void;
   /** Тариф и квоты: в self-hosted тарифов нет, ссылка скрыта. */
   onOpenSubscription: () => void;
+  /**
+   * Участники проекта. Кнопка показывается только владельцу: сервер
+   * отвечает 403 остальным, а кнопка, ведущая в отказ, — тупик.
+   */
+  onOpenMembers: (project: Project) => void;
   onSignOut: () => void;
 }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -430,6 +429,17 @@ export function ProjectListScreen({
                   </form>
                 ) : (
                   <>
+                    {roles[project.id] === 'owner' ? (
+                      <button
+                        type="button"
+                        className="btn btn--ghost"
+                        title="Участники проекта"
+                        onClick={() => onOpenMembers(project)}
+                      >
+                        <Icon name="users" size={14} />
+                        <span>Участники</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn btn--ghost"

@@ -351,6 +351,57 @@ class MemberManagementTests(ApiTestCase):
         self.assertEqual(Membership.objects.filter(project=self.project).count(), 1)
         self.assertEqual(Membership.objects.get(project=self.project).role, Role.EDITOR)
 
+    def test_owner_revokes_access(self):
+        Membership.objects.create(
+            project=self.project, user=self.editor, role=Role.EDITOR,
+        )
+        self._login(self.owner)
+        response = self.client.delete(
+            f'/api/projects/{self.project.id}/members/{self.editor.id}/',
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            Membership.objects.filter(
+                project=self.project, user=self.editor,
+            ).exists()
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                project=self.project, action='access.revoke',
+            ).exists()
+        )
+
+    def test_editor_cannot_revoke_access(self):
+        # Участник не должен уметь снять доступ с коллеги: иначе роль
+        # Editor фактически означала бы управление проектом.
+        Membership.objects.create(
+            project=self.project, user=self.editor, role=Role.EDITOR,
+        )
+        other = User.objects.create_user('other', 'o@example.com', 'verysecret123')
+        Membership.objects.create(project=self.project, user=other, role=Role.VIEWER)
+        self._login(self.editor)
+        response = self.client.delete(
+            f'/api/projects/{self.project.id}/members/{other.id}/',
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(
+            Membership.objects.filter(project=self.project, user=other).exists()
+        )
+
+    def test_owner_cannot_be_revoked(self):
+        self._login(self.owner)
+        response = self.client.delete(
+            f'/api/projects/{self.project.id}/members/{self.owner.id}/',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_revoke_unknown_member_is_404(self):
+        self._login(self.owner)
+        response = self.client.delete(
+            f'/api/projects/{self.project.id}/members/{self.editor.id}/',
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
 
 @override_settings(LOGIN_ATTEMPT_LIMIT=1000)
 class AuditLogTests(ApiTestCase):

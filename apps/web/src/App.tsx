@@ -16,6 +16,7 @@ import { AcademyScreen } from './ui/AcademyScreen';
 import { SubscriptionScreen } from './ui/SubscriptionScreen';
 import { AssistantScreen } from './ui/AssistantScreen';
 import { ResetPasswordScreen } from './ui/ResetPasswordScreen';
+import { MembersScreen } from './ui/MembersScreen';
 import { Icon } from './ui/icons';
 import { api, clearTokens, onSessionExpired, type PlatformConfig, type UserProfile } from './ui/api';
 import type { Project } from './ui/project';
@@ -43,6 +44,7 @@ type Screen =
   | { name: 'webhooks'; project: Project }
   | { name: 'assistant'; project: Project }
   | { name: 'academy' }
+  | { name: 'members'; project: Project }
   | { name: 'subscription' };
 
 export function App() {
@@ -144,10 +146,17 @@ export function App() {
           onOpen={(project) => setScreen({ name: 'editor', project })}
           onOpenAcademy={() => setScreen({ name: 'academy' })}
           onOpenSubscription={() => setScreen({ name: 'subscription' })}
+          onOpenMembers={(project) => setScreen({ name: 'members', project })}
           onSignOut={signOut}
         />
       ) : screen.name === 'academy' ? (
         <AcademyScreen onBack={() => setScreen({ name: 'dashboard' })} />
+      ) : screen.name === 'members' ? (
+        <MembersScreen
+          projectId={screen.project.id}
+          projectName={screen.project.name}
+          onBack={() => setScreen({ name: 'dashboard' })}
+        />
       ) : screen.name === 'subscription' ? (
         <SubscriptionScreen onBack={() => setScreen({ name: 'dashboard' })} />
       ) : screen.name === 'data' ? (

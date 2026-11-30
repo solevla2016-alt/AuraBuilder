@@ -796,6 +796,50 @@ def project_members(request, project_id: str):
     )
 
 
+@api_view(['DELETE'])
+@permission_classes([])
+def project_member(request, project_id: str, user_id: int):
+    """Отзыв доступа участника.
+
+    Без отзыва управление участниками неполное: сменить роль можно, а
+    забрать доступ у подрядчика, который больше не работает над
+    проектом, — нет. Право то же, что и у выдачи роли: только владелец.
+
+    Владельца удалить нельзя: он не запись об участнике, а поле проекта.
+    Иначе у проекта не осталось бы того, кто может вернуть доступ.
+    """
+    try:
+        project = Project.objects.filter(pk=uuid.UUID(project_id)).first()
+    except (ValueError, AttributeError, TypeError):
+        return Response({'detail': 'некорректный UUID'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if project is None:
+        return Response({'detail': 'проект не найден'}, status=status.HTTP_404_NOT_FOUND)
+
+    if not can(request.user, project, MANAGE_ACCESS):
+        return Response(
+            {'detail': 'Управлять доступом может только владелец.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    if user_id == project.owner_id:
+        return Response(
+            {'detail': 'Владельца проекта нельзя удалить из участников.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    membership = Membership.objects.filter(project=project, user_id=user_id).first()
+    if membership is None:
+        return Response(
+            {'detail': 'Участник не найден.'},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    membership.delete()
+    audit(request, 'access.revoke', project)
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 @api_view(['GET'])
 @permission_classes([])
 def audit_log(request, project_id: str):

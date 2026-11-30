@@ -51,6 +51,11 @@ urlpatterns = [
         name='project-comment-detail',
     ),
     path('<str:project_id>/members/', views.project_members, name='project-members'),
+    path(
+        '<str:project_id>/members/<int:user_id>/',
+        views.project_member,
+        name='project-member',
+    ),
     path('<str:project_id>/audit/', views.audit_log, name='project-audit'),
     path('<str:project_id>/events/', views.project_events, name='project-events'),
     # Версии объявлены раньше деталей проекта: иначе строка «versions»

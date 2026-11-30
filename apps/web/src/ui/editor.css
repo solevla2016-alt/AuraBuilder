@@ -3931,3 +3931,83 @@ select.prop__input option {
   color: var(--textSecondary);
   overflow-wrap: anywhere;
 }
+
+/* ------------------------------------------------------------------ */
+/*  Участники проекта                                                  */
+/* ------------------------------------------------------------------ */
+
+.members {
+  max-width: 920px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.members__ok {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--success);
+  border-radius: var(--radius-md);
+  color: var(--success);
+  font-size: var(--text-sm);
+}
+
+/* Логин и роль в одной строке: так видно, что роль относится именно
+   к введённому человеку, а не к списку ниже. */
+.members__form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px auto;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.members__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.members__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px auto;
+  gap: var(--space-sm);
+  align-items: center;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panelRaised);
+}
+
+.members__person {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.members__name {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.members__meta {
+  color: var(--textSecondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.members__owner {
+  color: var(--textSecondary);
+  font-size: var(--text-sm);
+}
+
+/* На узком экране строка становится колонкой: поле роли шириной 200px
+   иначе выдавило бы имя участника в многоточие. */
+@media (max-width: 720px) {
+  .members__form,
+  .members__row {
+    grid-template-columns: 1fr;
+  }
+}
