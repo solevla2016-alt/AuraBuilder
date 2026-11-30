@@ -73,7 +73,13 @@ def build_site(root: pathlib.Path) -> pathlib.Path:
     for name, content in built['files'].items():
         target = site / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding='utf-8')
+        # Сборка отдаёт не только текст: OG-карточки — готовые PNG.
+        # write_text на bytes падает ещё до запуска браузера, и проверка
+        # PWA не доходит до того, ради чего она существует.
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding='utf-8')
     return site
 
 
