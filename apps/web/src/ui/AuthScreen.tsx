@@ -19,13 +19,19 @@
  * 4. В self-hosted вкладка регистрации не показывается, а не просто
  *    отвечает ошибкой: закрытая форма, которую всё равно нельзя
  *    отправить, — это тупик, а не ограничение.
+ *
+ * 5. Восстановление пароля начинается здесь же. Ссылка из письма ведёт
+ *    на отдельный адрес /reset-password/ (его разбирает App), а запрос
+ *    письма — это ещё одна вкладка этой формы: уводить человека на
+ *    другую страницу ради одного поля значило бы терять введённый
+ *    логин.
  */
 
 import { useState } from 'react';
 import { ApiError, api, type LoginResult, type UserProfile } from './api';
 import { clearTokens, hasSession } from './api';
 
-type Mode = 'login' | 'register';
+type Mode = 'login' | 'register' | 'forgot';
 
 export function AuthScreen({
   onSignedIn,
@@ -51,18 +57,30 @@ export function AuthScreen({
   const [password, setPassword] = useState('');
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Ответ сервера на запрос письма: одинаковый для любого адреса. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Конфигурация приходит после первого рендера. Если в этот момент
   // открыта вкладка регистрации, она должна исчезнуть вместе с формой,
   // а не остаться на экране с уже скрытой кнопкой.
-  const effectiveMode: Mode = registrationOpen ? mode : 'login';
+  const effectiveMode: Mode =
+    !registrationOpen && mode === 'register' ? 'login' : mode;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
     setError(null);
+    setNotice(null);
     setBusy(true);
     try {
+      if (effectiveMode === 'forgot') {
+        // Текст ответа показывается как есть: сервер намеренно отвечает
+        // одинаково и для существующего адреса, и для неизвестного.
+        const answer = await api.requestPasswordReset(email.trim());
+        setNotice(answer.detail);
+        setBusy(false);
+        return;
+      }
       if (effectiveMode === 'login') {
         const result: LoginResult = await api.login(login.trim(), password);
         onSignedIn(result.user);
@@ -80,7 +98,7 @@ export function AuthScreen({
         onSignedIn(result.user);
       }
     } catch (e) {
-      setError(errorText(e));
+      setError(authErrorText(e));
       setBusy(false);
     }
   }
@@ -93,34 +111,40 @@ export function AuthScreen({
           <h1>AuraBuilder</h1>
         </div>
 
-        <div className="auth__tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={effectiveMode === 'login'}
-            className={effectiveMode === 'login' ? 'auth__tab is-active' : 'auth__tab'}
-            onClick={() => {
-              setMode('login');
-              setError(null);
-            }}
-          >
-            Вход
-          </button>
-          {registrationOpen ? (
+        {effectiveMode === 'forgot' ? (
+          <h2 className="auth__heading">Восстановление пароля</h2>
+        ) : (
+          <div className="auth__tabs" role="tablist">
             <button
               type="button"
               role="tab"
-              aria-selected={effectiveMode === 'register'}
-              className={effectiveMode === 'register' ? 'auth__tab is-active' : 'auth__tab'}
+              aria-selected={effectiveMode === 'login'}
+              className={effectiveMode === 'login' ? 'auth__tab is-active' : 'auth__tab'}
               onClick={() => {
-                setMode('register');
+                setMode('login');
                 setError(null);
+                setNotice(null);
               }}
             >
-              Регистрация
+              Вход
             </button>
-          ) : null}
-        </div>
+            {registrationOpen ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === 'register'}
+                className={effectiveMode === 'register' ? 'auth__tab is-active' : 'auth__tab'}
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                  setNotice(null);
+                }}
+              >
+                Регистрация
+              </button>
+            ) : null}
+          </div>
+        )}
 
         {effectiveMode === 'login' ? (
           <label className="auth__field">
@@ -134,7 +158,7 @@ export function AuthScreen({
               required
             />
           </label>
-        ) : (
+        ) : effectiveMode === 'register' ? (
           <>
             <label className="auth__field">
               <span className="auth__label">Логин</span>
@@ -160,24 +184,57 @@ export function AuthScreen({
               />
             </label>
           </>
+        ) : (
+          <label className="auth__field">
+            <span className="auth__label">Email</span>
+            <input
+              className="auth__input"
+              name="email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+            <span className="auth__hint">
+              Пришлём ссылку на этот адрес. Он должен совпадать с адресом
+              аккаунта.
+            </span>
+          </label>
         )}
 
-        <label className="auth__field">
-          <span className="auth__label">Пароль</span>
-          <input
-            className="auth__input"
-            name="password"
-            type="password"
-            autoComplete={effectiveMode === 'login' ? 'current-password' : 'new-password'}
-            minLength={effectiveMode === 'register' ? 12 : undefined}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          {effectiveMode === 'register' ? (
-            <span className="auth__hint">Не менее 12 символов</span>
-          ) : null}
-        </label>
+        {effectiveMode === 'forgot' ? null : (
+          <label className="auth__field">
+            <span className="auth__label">Пароль</span>
+            <input
+              className="auth__input"
+              name="password"
+              type="password"
+              autoComplete={effectiveMode === 'login' ? 'current-password' : 'new-password'}
+              minLength={effectiveMode === 'register' ? 12 : undefined}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+            {effectiveMode === 'register' ? (
+              <span className="auth__hint">Не менее 12 символов</span>
+            ) : null}
+          </label>
+        )}
+
+        {effectiveMode === 'login' ? (
+          <button
+            type="button"
+            className="auth__link"
+            onClick={() => {
+              setMode('forgot');
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            Забыли пароль?
+          </button>
+        ) : null}
 
         {effectiveMode === 'register' ? (
           <label className="auth__consent">
@@ -193,6 +250,12 @@ export function AuthScreen({
           </label>
         ) : null}
 
+        {notice ? (
+          <p className="auth__notice" role="status">
+            {notice}
+          </p>
+        ) : null}
+
         {error ? (
           <p className="auth__error" role="alert">
             {error}
@@ -200,8 +263,28 @@ export function AuthScreen({
         ) : null}
 
         <button className="auth__submit" type="submit" disabled={busy}>
-          {busy ? 'Подождите…' : effectiveMode === 'login' ? 'Войти' : 'Создать аккаунт'}
+          {busy
+            ? 'Подождите…'
+            : effectiveMode === 'login'
+              ? 'Войти'
+              : effectiveMode === 'register'
+                ? 'Создать аккаунт'
+                : 'Отправить ссылку'}
         </button>
+
+        {effectiveMode === 'forgot' ? (
+          <button
+            type="button"
+            className="auth__link auth__link--center"
+            onClick={() => {
+              setMode('login');
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            Вернуться ко входу
+          </button>
+        ) : null}
       </form>
     </main>
   );
@@ -215,7 +298,7 @@ export function AuthScreen({
  * показывается как есть: «Логин уже занят» полезнее обезличенного
  * «Проверьте логин и пароль».
  */
-function errorText(error: unknown): string {
+export function authErrorText(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Не удалось связаться с сервером.';
   if (error.status === 429) {
     return 'Слишком много попыток. Подождите 10 минут и повторите.';

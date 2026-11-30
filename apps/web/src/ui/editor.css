@@ -1391,6 +1391,56 @@ select.prop__input option {
   color: var(--textDisabled);
 }
 
+.auth__heading {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.auth__text {
+  margin: 0;
+  color: var(--textSecondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+/*
+ * Ссылка — кнопка, а не <a>: переход не меняет адрес, а переключает
+ * состояние формы. Кнопка остаётся фокусируемой и работает с
+ * клавиатуры, в отличие от <a href="#">.
+ */
+.auth__link {
+  align-self: flex-start;
+  min-height: var(--min-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.auth__link--center {
+  align-self: center;
+}
+
+.auth__link:hover {
+  text-decoration: underline;
+}
+
+/* Ответ на запрос письма: нейтральный, а не зелёный «успех»: сервер
+   намеренно не говорит, существует ли адрес. */
+.auth__notice {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--textSecondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
 /*
  * Согласие на обработку персональных данных набирается целиком: мелкий
  * текст рядом с обязательной галочкой читают через раз, а 152-ФЗ

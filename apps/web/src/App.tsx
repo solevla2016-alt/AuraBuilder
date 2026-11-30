@@ -15,6 +15,7 @@ import { WebhooksScreen } from './ui/WebhooksScreen';
 import { AcademyScreen } from './ui/AcademyScreen';
 import { SubscriptionScreen } from './ui/SubscriptionScreen';
 import { AssistantScreen } from './ui/AssistantScreen';
+import { ResetPasswordScreen } from './ui/ResetPasswordScreen';
 import { Icon } from './ui/icons';
 import { api, clearTokens, onSessionExpired, type PlatformConfig, type UserProfile } from './ui/api';
 import type { Project } from './ui/project';
@@ -50,6 +51,11 @@ export function App() {
   const [screen, setScreen] = useState<Screen>({ name: 'dashboard' });
   const [booting, setBooting] = useState(true);
   const [config, setConfig] = useState<PlatformConfig | null>(null);
+  // Ссылка из письма — единственный адрес, который приложение разбирает
+  // само. Состояние снимается один раз при старте: ключ одноразовый, и
+  // после смены пароля адрес очищается, чтобы ссылка не осталась в
+  // истории браузера и не открывалась повторно.
+  const [resetLink, setResetLink] = useState<{ token: string } | null>(readResetLink);
 
   // Режим сервера нужен экрану входа до появления токена. Ошибка не
   // блокирует вход: если /api/config/ недоступен, показываем облачный
@@ -94,6 +100,21 @@ export function App() {
     });
   }, []);
 
+  // Пароль сменён, сервер уже выдал токены (api.confirmPasswordReset).
+  // Адрес со ссылкой убирается из истории: ключ одноразовый, но
+  // оставлять его в закладках и в истории всё равно незачем.
+  const finishReset = useCallback((profile: UserProfile) => {
+    window.history.replaceState(null, '', '/');
+    setResetLink(null);
+    setUser(profile);
+    setScreen({ name: 'dashboard' });
+  }, []);
+
+  const requestNewResetLink = useCallback(() => {
+    window.history.replaceState(null, '', '/');
+    setResetLink(null);
+  }, []);
+
   return (
     <>
       <button
@@ -106,7 +127,13 @@ export function App() {
         <Icon name={theme === 'light' ? 'moon' : 'sun'} />
       </button>
 
-      {booting ? null : user === null ? (
+      {resetLink ? (
+        <ResetPasswordScreen
+          token={resetLink.token}
+          onDone={finishReset}
+          onRequestNew={requestNewResetLink}
+        />
+      ) : booting ? null : user === null ? (
         <AuthScreen
           onSignedIn={(profile) => setUser(profile)}
           registrationOpen={config?.registrationOpen ?? true}
@@ -200,4 +227,20 @@ export function App() {
       )}
     </>
   );
+}
+
+/**
+ * Разбирает адрес ссылки восстановления.
+ *
+ * Приложение не использует маршрутизацию: экраны — это состояние. Но
+ * письмо открывается в новом браузере, где никакого состояния ещё нет,
+ * поэтому путь /reset-password/ приходится узнавать из адресной строки.
+ * Хвостовой слэш допускается: в письме он есть, а человек мог скопировать
+ * адрес без него.
+ */
+function readResetLink(): { token: string } | null {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  if (path !== '/reset-password') return null;
+  const token = new URLSearchParams(window.location.search).get('token') ?? '';
+  return { token };
 }

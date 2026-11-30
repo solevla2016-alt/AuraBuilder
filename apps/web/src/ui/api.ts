@@ -262,6 +262,35 @@ export const api = {
     });
   },
 
+  /**
+   * Письмо со ссылкой восстановления.
+   *
+   * Сервер отвечает одинаково при любом адресе, поэтому вызывающая
+   * сторона не должна строить по ответу вывод «есть ли такой аккаунт»:
+   * текст ответа и есть единственное, что можно показать.
+   */
+  requestPasswordReset: (email: string) =>
+    request<{ detail: string }>('/auth/password-reset/request/', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  /**
+   * Новый пароль по ключу из письма.
+   *
+   * Сервер сразу выдаёт токены, поэтому после смены пароля человек не
+   * возвращается на экран входа: ключ одноразовый, а старые сессии уже
+   * отозваны, и повторный ввод пароля ничего бы не проверял.
+   */
+  async confirmPasswordReset(token: string, password: string): Promise<UserProfile> {
+    const result = await request<{ access: string; refresh: string }>(
+      '/auth/password-reset/confirm/',
+      { method: 'POST', body: JSON.stringify({ token, password }) },
+    );
+    setTokens(result.access, result.refresh);
+    return request<UserProfile>('/auth/me/');
+  },
+
   /** Профиль по сохранённому access-токену. */
   me: () => request<UserProfile>('/auth/me/'),
 
