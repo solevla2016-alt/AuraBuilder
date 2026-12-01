@@ -52,12 +52,33 @@ function findChrome() {
   );
 }
 
+/**
+ * Трассировка команд CDP для разбора зависаний.
+ *
+ * Отметки шагов ниже (PROBE_TRACE) появляются только с середины
+ * сценария, а зависнуть может любая команда — например ожидание
+ * диалога страницы. Печать последней отправленной команды сразу
+ * показывает, на чём браузер перестал отвечать. Включено только при
+ * явной переменной, обычный прогон остаётся тихим.
+ */
+function traceCommand(method, params) {
+  if (!process.env['PROBE_TRACE']) return;
+  const detail = params?.expression
+    ? String(params.expression).replace(/\s+/g, ' ').slice(0, 120)
+    : JSON.stringify(params ?? {});
+  console.log(`cdp ${method}: ${detail}`);
+}
+
 class CDP {
   constructor(ws) {
     this.ws = ws;
     this.id = 0;
     this.pending = new Map();
     this.console = [];
+    // Вопросы страницы, которых проверка не ждала. beforeunload сюда не
+    // попадает: он ожидаем при уходе из редактора с несохранёнными
+    // правками (см. onDialog).
+    this.dialogs = [];
     ws.on('message', (text) => {
       const msg = JSON.parse(text);
       if (msg.id !== undefined) {
@@ -67,8 +88,29 @@ class CDP {
           msg.error ? p.reject(new Error(JSON.stringify(msg.error))) : p.resolve(msg.result);
         }
       } else {
+        if (msg.method === 'Page.javascriptDialogOpening') this.onDialog(msg.params);
         this.console.push(msg);
       }
+    });
+  }
+
+  /**
+   * Диалог останавливает страницу: пока окно не закрыто, ни
+   * Runtime.evaluate, ни Page.captureScreenshot не отвечают, и прогон
+   * падает таймаутом без объяснения. Именно так браузерная проверка
+   * упала после появления beforeunload в редакторе.
+   *
+   * beforeunload приложение показывает само, когда уходят с
+   * несохранёнными правками; проверка уходит со страницы намеренно,
+   * поэтому такой вопрос подтверждаем. Любой другой вопрос (confirm)
+   * значит, что приложение спросило человека там, где сценарий этого не
+   * ждал. Его тоже закрываем — иначе прогон не дойдёт до отчёта, — но
+   * запоминаем: в конце сценарии покажут провал.
+   */
+  onDialog(params) {
+    if (params.type !== 'beforeunload') this.dialogs.push(params);
+    this.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {
+      // Диалог мог закрыться сам: гонка не должна ронять прогон.
     });
   }
 
@@ -80,6 +122,7 @@ class CDP {
 
   send(method, params = {}) {
     const id = ++this.id;
+    traceCommand(method, params);
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       this.ws.send(JSON.stringify({ id, method, params }));
@@ -1638,7 +1681,12 @@ const key = async (letter, code, modifiers = 0) => {
     returnByValue: true,
     expression: `(() => ({
       warning: document.querySelector('.comps__warn')?.textContent ?? '',
-      disabled: document.querySelector('.data__actions .btn--primary')?.disabled ?? false,
+      // Кнопка ищется внутри библиотеки компонентов: на этом же экране
+      // есть брендбук со своей кнопкой «Сохранить брендбук», и общий
+      // селектор возвращал её — проверка контраста читала чужое
+      // состояние, а сохранение стиля не нажималось вовсе.
+      disabled: document.querySelector('.comps__layout .data__actions .btn--primary')
+        ?.disabled ?? false,
       background: document.querySelector('#comps-background')?.value ?? '',
       text: document.querySelector('#comps-text')?.value ?? '',
       sample: document.querySelector('.comps__sample')
@@ -1654,7 +1702,8 @@ const key = async (letter, code, modifiers = 0) => {
 
   await fill(page, '#comps-text', 'onAccentSurface');
   await new Promise((r) => setTimeout(r, 300));
-  await click(page, '.data__actions .btn--primary');
+  // Тот же выбор кнопки, что и выше: иначе нажималось сохранение брендбука.
+  await click(page, '.comps__layout .data__actions .btn--primary');
   await new Promise((r) => setTimeout(r, 1500));
   const savedError = await text(page, '.data__error');
   results.push([
@@ -2302,13 +2351,28 @@ const key = async (letter, code, modifiers = 0) => {
     });
     throw new Error(`экран публикации не открылся: ${dump.result.value}`);
   }
+  /*
+   * Разделы экрана публикации. Раньше проверялось «на экране ровно пять
+   * разделов»: их столько было при написании. Со временем добавились
+   * расписание, события проекта и Telegram, и точное число стало
+   * проверять не состав экрана, а историю изменений — прогон падал на
+   * исправном приложении. Важен состав: пять исходных сценариев ТЗ п.16
+   * обязаны быть на месте, сколько бы разделов ни добавилось рядом.
+   */
+  const requiredSections = [
+    'publish-site', 'publish-export', 'publish-deploy', 'publish-pwa', 'publish-backup',
+  ];
   const panels = await page.send('Runtime.evaluate', {
     returnByValue: true,
-    expression: `document.querySelectorAll('[data-screen]').length`,
+    expression: `[...document.querySelectorAll('[data-screen^="publish-"]')]
+      .map((el) => el.dataset.screen)`,
   });
+  const shownSections = panels.result.value ?? [];
+  const missingSections = requiredSections.filter((id) => !shownSections.includes(id));
   results.push([
-    `все пять сценариев на экране (${panels.result.value} разделов)`,
-    panels.result.value === 5,
+    `разделы публикации на экране (${shownSections.length} из ${requiredSections.length} обязательных)`,
+    missingSections.length === 0,
+    `нет: ${missingSections.join(', ')}`,
   ]);
 
   // Публикация: адрес должен появиться и вести на сайт.
@@ -2528,6 +2592,20 @@ const key = async (letter, code, modifiers = 0) => {
     await fetch('/api/projects/' + projectId + '/', { method: 'DELETE', headers });
     return projectId;
   `);
+
+  /*
+   * Диалоги, которых сценарий не ждал (см. CDP.onDialog). Такой вопрос
+   * человек увидел бы вместо спокойной работы: чаще всего это подтверждение
+   * «выйти без сохранения», то есть молчаливая потеря правок. Проверка
+   * должна падать, а не проходить после автоматического «ОК».
+   */
+  if (page.dialogs.length) {
+    results.push([
+      'приложение не спрашивает лишнего',
+      false,
+      page.dialogs.map((d) => `${d.type}: ${d.message}`).join('; ').slice(0, 200),
+    ]);
+  }
 
   return results;
 }
