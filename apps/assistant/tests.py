@@ -9,7 +9,11 @@
 
 from __future__ import annotations
 
+import json
+import time
+import urllib.error
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -26,9 +30,11 @@ from projects.module_registry import MODULE_IDS
 from publications.models import Site
 
 from . import credits
+from . import providers as providers_module
 from .actions import ACTIONS
 from .models import AiRequest, CreditPeriod
 from .providers import (
+    GigaChatProvider,
     LocalProvider,
     ProviderError,
     get_provider,
@@ -234,17 +240,41 @@ class ParseModelTests(TestCase):
 
 
 class ProviderConfigTests(TestCase):
-    @override_settings(AI_PROVIDER='auto', YANDEX_GPT_API_KEY='',
-                       YANDEX_GPT_FOLDER_ID='')
+    @override_settings(AI_PROVIDER='auto', GIGACHAT_AUTH_KEY='',
+                       YANDEX_GPT_API_KEY='', YANDEX_GPT_FOLDER_ID='')
     def test_auto_without_key_uses_local(self):
         self.assertEqual(provider_code(), 'local')
         self.assertIsInstance(get_provider(), LocalProvider)
 
-    @override_settings(AI_PROVIDER='auto', YANDEX_GPT_API_KEY='key',
-                       YANDEX_GPT_FOLDER_ID='folder')
-    def test_auto_with_key_uses_yandex(self):
+    @override_settings(AI_PROVIDER='auto', GIGACHAT_AUTH_KEY='',
+                       YANDEX_GPT_API_KEY='key', YANDEX_GPT_FOLDER_ID='folder')
+    def test_auto_with_yandex_key_uses_yandex(self):
         self.assertEqual(provider_code(), 'yandex')
         self.assertNotIsInstance(get_provider(), LocalProvider)
+
+    @override_settings(AI_PROVIDER='auto', GIGACHAT_AUTH_KEY='sber-key',
+                       YANDEX_GPT_API_KEY='key', YANDEX_GPT_FOLDER_ID='folder')
+    def test_auto_prefers_gigachat_when_both_are_configured(self):
+        # Порядок фиксирован: иначе ответы одного и того же запроса
+        # зависели бы от порядка ключей в окружении.
+        self.assertEqual(provider_code(), 'gigachat')
+        self.assertIsInstance(get_provider(), GigaChatProvider)
+
+    @override_settings(AI_PROVIDER='gigachat', GIGACHAT_AUTH_KEY='')
+    def test_explicit_gigachat_without_key_is_an_error(self):
+        info = provider_info()
+        self.assertFalse(info['ready'])
+        self.assertTrue(info['external'])
+        self.assertEqual(info['title'], 'GigaChat')
+        with self.assertRaises(ProviderError):
+            get_provider()
+
+    @override_settings(AI_PROVIDER='gigachat', GIGACHAT_AUTH_KEY='sber-key')
+    def test_gigachat_is_ready_and_external(self):
+        info = provider_info()
+        self.assertTrue(info['ready'])
+        self.assertTrue(info['external'])
+        self.assertIn('GigaChat', info['detail'])
 
     @override_settings(AI_PROVIDER='yandex', YANDEX_GPT_API_KEY='',
                        YANDEX_GPT_FOLDER_ID='')
@@ -254,6 +284,155 @@ class ProviderConfigTests(TestCase):
         self.assertTrue(info['external'])
         with self.assertRaises(ProviderError):
             get_provider()
+
+
+class _FakeResponse:
+    """Ответ urllib с телом JSON: сеть в тестах не нужна."""
+
+    def __init__(self, payload: dict) -> None:
+        self._body = json.dumps(payload).encode('utf-8')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def _oauth_response() -> _FakeResponse:
+    return _FakeResponse({
+        'access_token': 'access-token',
+        'expires_at': int(time.time() * 1000) + 30 * 60 * 1000,
+    })
+
+
+def _chat_response(text: str, tokens: int = 42) -> _FakeResponse:
+    return _FakeResponse({
+        'choices': [{'message': {'content': text}}],
+        'usage': {'total_tokens': tokens},
+    })
+
+
+@override_settings(
+    GIGACHAT_AUTH_KEY='sber-key',
+    GIGACHAT_SCOPE='GIGACHAT_API_PERS',
+    GIGACHAT_MODEL='GigaChat',
+    GIGACHAT_CA_BUNDLE='',
+)
+class GigaChatProviderTests(TestCase):
+    """GigaChat проверяется без сети: подменяется только `_urlopen`."""
+
+    def setUp(self):
+        # Токен кешируется в памяти процесса — между тестами его быть не
+        # должно, иначе второй тест не сделает OAuth и счёт вызовов врёт.
+        providers_module._TOKENS.clear()
+        self.action = ACTIONS['page_outline']
+
+    def test_messages_use_gigachat_content_format(self):
+        messages = GigaChatProvider().messages(
+            self.action, 'лендинг студии', {'pages': 1},
+        )
+        self.assertEqual([m['role'] for m in messages], ['system', 'user'])
+        self.assertEqual(set(messages[0]), {'role', 'content'})
+        self.assertIn('лендинг студии', messages[1]['content'])
+
+    def test_generate_parses_answer_and_returns_tokens(self):
+        answer = (
+            '{"summary": "План лендинга", "items": ['
+            '{"title": "Обложка", "module": "section.hero", '
+            '"detail": "Первое впечатление"}]}'
+        )
+        with patch.object(
+            GigaChatProvider, '_urlopen',
+            side_effect=[_oauth_response(), _chat_response(answer, 77)],
+        ) as mocked:
+            result = GigaChatProvider().generate(
+                self.action, 'лендинг', {'pages': 1},
+            )
+
+        self.assertEqual(result.provider, 'gigachat')
+        self.assertEqual(result.summary, 'План лендинга')
+        self.assertEqual(result.items[0]['module'], 'section.hero')
+        self.assertEqual(result.tokens, 77)
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_token_is_reused_between_requests(self):
+        answer = '{"summary": "ok", "items": []}'
+        responses = [
+            _oauth_response(), _chat_response(answer), _chat_response(answer),
+        ]
+        with patch.object(
+            GigaChatProvider, '_urlopen', side_effect=responses,
+        ) as mocked:
+            provider = GigaChatProvider()
+            provider.generate(self.action, 'раз', {})
+            provider.generate(self.action, 'два', {})
+
+        # Один OAuth и два чата: второй запрос не должен тратить
+        # авторизацию, у неё свой лимит у провайдера.
+        self.assertEqual(mocked.call_count, 3)
+
+    def test_rejected_token_is_refreshed_once(self):
+        answer = '{"summary": "ok", "items": []}'
+        rejected = urllib.error.HTTPError(
+            'https://gigachat', 401, 'Unauthorized', {}, None,
+        )
+        with patch.object(
+            GigaChatProvider, '_urlopen',
+            side_effect=[
+                _oauth_response(), rejected, _oauth_response(),
+                _chat_response(answer),
+            ],
+        ) as mocked:
+            result = GigaChatProvider().generate(self.action, 'раз', {})
+
+        self.assertEqual(result.provider, 'gigachat')
+        self.assertEqual(mocked.call_count, 4)
+
+    def test_double_rejection_is_a_provider_error(self):
+        rejected = urllib.error.HTTPError(
+            'https://gigachat', 401, 'Unauthorized', {}, None,
+        )
+        with patch.object(
+            GigaChatProvider, '_urlopen',
+            side_effect=[
+                _oauth_response(), rejected, _oauth_response(), rejected,
+            ],
+        ):
+            with self.assertRaises(ProviderError) as caught:
+                GigaChatProvider().generate(self.action, 'раз', {})
+
+        self.assertIn('GIGACHAT_AUTH_KEY', str(caught.exception))
+
+    def test_rate_limit_is_reported_as_a_retryable_error(self):
+        limited = urllib.error.HTTPError(
+            'https://gigachat', 429, 'Too Many Requests', {}, None,
+        )
+        with patch.object(
+            GigaChatProvider, '_urlopen',
+            side_effect=[_oauth_response(), limited],
+        ):
+            with self.assertRaises(ProviderError) as caught:
+                GigaChatProvider().generate(self.action, 'раз', {})
+
+        self.assertIn('частоту', str(caught.exception))
+
+    def test_broken_key_is_reported_without_network_details(self):
+        denied = urllib.error.HTTPError(
+            'https://ngw', 400, 'Bad Request', {}, None,
+        )
+        with patch.object(
+            GigaChatProvider, '_urlopen', side_effect=[denied],
+        ):
+            with self.assertRaises(ProviderError) as caught:
+                GigaChatProvider().generate(self.action, 'раз', {})
+
+        message = str(caught.exception)
+        self.assertIn('GIGACHAT_AUTH_KEY', message)
+        self.assertNotIn('sber-key', message)
 
 
 class AssistantApiBase(APITestCase):

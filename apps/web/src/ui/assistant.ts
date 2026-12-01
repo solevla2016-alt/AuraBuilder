@@ -16,7 +16,7 @@ export interface AssistantProvider {
   title: string;
   /** true — описание уходит во внешний сервис. */
   external: boolean;
-  /** false — выбран YandexGPT без ключа: запуск вернёт 502. */
+  /** false — выбран внешний провайдер без ключа: запуск вернёт 502. */
   ready: boolean;
   detail: string;
 }

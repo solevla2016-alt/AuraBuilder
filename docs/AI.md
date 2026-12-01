@@ -63,23 +63,35 @@
 
 ## Провайдеры
 
-`AI_PROVIDER` принимает `auto` (по умолчанию), `local` или `yandex`.
+`AI_PROVIDER` принимает `auto` (по умолчанию), `local`, `gigachat` или
+`yandex`.
 
 * **`local`** — детерминированные правила: ключевые слова описания
   превращаются в порядок модулей каталога, типы полей — в типы узлов
   данных. Работает без сети и без ключа, поэтому помощник доступен и в
   self-hosted. Ответ скромнее, но всегда осмысленный.
+* **`gigachat`** — GigaChat через API Сбера. Нужен `GIGACHAT_AUTH_KEY`
+  (base64-строка «client_id:client_secret» из кабинета, не токен).
+  `GIGACHAT_SCOPE` — область доступа из кабинета (`GIGACHAT_API_PERS`,
+  `GIGACHAT_API_B2B`, `GIGACHAT_API_CORP`), `GIGACHAT_MODEL` по умолчанию
+  `GigaChat`. Токен провайдер получает сам и кеширует в памяти процесса.
 * **`yandex`** — YandexGPT Cloud. Нужны `YANDEX_GPT_API_KEY` и
   `YANDEX_GPT_FOLDER_ID`; `YANDEX_GPT_MODEL` по умолчанию
   `yandexgpt-lite`.
-* **`auto`** — YandexGPT, если ключ и каталог заданы, иначе локальные
-  правила. Так стенд и self-hosted не требуют внешней сети, а облако с
-  ключом не требует отдельного переключателя.
+* **`auto`** — первая настроенная внешняя модель, иначе локальные правила.
+  Порядок фиксирован: GigaChat, затем YandexGPT. Так стенд и self-hosted
+  не требуют внешней сети, а облако с ключом не требует отдельного
+  переключателя; при двух ключах ответы не скачут между моделями.
 
-Если `AI_PROVIDER=yandex`, а ключа нет, запуск отвечает 502
+Если выбран `gigachat`/`yandex`, а ключа нет, запуск отвечает 502
 (`provider_unavailable`), а интерфейс заранее показывает, что провайдер не
 настроен. Молча подменять внешнюю модель локальной нельзя: человек должен
 знать, кто ответил.
+
+Сертификат GigaChat подписан корневым сертификатом Минцифры. Там, где его
+нет в системном хранилище, путь к `.pem`/`.cer` задаётся в
+`GIGACHAT_CA_BUNDLE`. Отключать проверку сертификата нельзя: это тот же
+канал, по которому уходит описание проекта.
 
 ### Что уходит наружу
 
@@ -149,6 +161,14 @@
 
 ```dotenv
 AI_PROVIDER=auto
+
+# GigaChat (Сбер)
+GIGACHAT_AUTH_KEY=
+GIGACHAT_SCOPE=GIGACHAT_API_PERS
+GIGACHAT_MODEL=GigaChat
+GIGACHAT_CA_BUNDLE=
+
+# YandexGPT Cloud
 YANDEX_GPT_API_KEY=
 YANDEX_GPT_FOLDER_ID=
 YANDEX_GPT_MODEL=yandexgpt-lite

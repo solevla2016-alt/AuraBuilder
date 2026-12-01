@@ -102,19 +102,33 @@ WEBHOOK_ALLOW_PRIVATE_NETWORKS = env_flag(
 
 # --- ИИ-помощник --------------------------------------------------------
 # Провайдер — часть настройки, а не кода: локальные правила работают
-# офлайн и без ключа, YandexGPT подключается окружением. Значение auto
-# выбирает YandexGPT только когда ключ и каталог заданы, поэтому стенд
-# и self-hosted не требуют внешней сети.
+# офлайн и без ключа, внешние модели подключаются окружением. Значение
+# auto выбирает внешнюю модель только когда её ключи заданы, поэтому
+# стенд и self-hosted не требуют внешней сети. Порядок auto описан в
+# apps/assistant/providers.py: сначала GigaChat, затем YandexGPT.
 AI_PROVIDER = os.environ.get('AI_PROVIDER', 'auto').strip().lower()
-if AI_PROVIDER not in {'auto', 'local', 'yandex'}:
+if AI_PROVIDER not in {'auto', 'local', 'yandex', 'gigachat'}:
     raise RuntimeError(
-        'AI_PROVIDER принимает только auto, local или yandex, '
+        'AI_PROVIDER принимает только auto, local, yandex или gigachat, '
         f'получено: {AI_PROVIDER!r}',
     )
 
 YANDEX_GPT_API_KEY = os.environ.get('YANDEX_GPT_API_KEY', '')
 YANDEX_GPT_FOLDER_ID = os.environ.get('YANDEX_GPT_FOLDER_ID', '')
 YANDEX_GPT_MODEL = os.environ.get('YANDEX_GPT_MODEL', 'yandexgpt-lite')
+
+# Ключ авторизации GigaChat — base64-строка «client_id:client_secret» из
+# личного кабинета. Это не токен доступа: токен провайдер получает сам и
+# держит в памяти процесса, ключ нужен только для этого обмена.
+GIGACHAT_AUTH_KEY = os.environ.get('GIGACHAT_AUTH_KEY', '')
+# Область доступа выдаётся вместе с ключом: физлицам — GIGACHAT_API_PERS,
+# юрлицам — GIGACHAT_API_B2B, корпоративным — GIGACHAT_API_CORP.
+GIGACHAT_SCOPE = os.environ.get('GIGACHAT_SCOPE', 'GIGACHAT_API_PERS')
+GIGACHAT_MODEL = os.environ.get('GIGACHAT_MODEL', 'GigaChat')
+# Сертификат GigaChat подписан корневым сертификатом Минцифры, которого
+# нет в стандартном наборе. Путь к файлу .cer/.pem указывается здесь;
+# пусто — используется системное хранилище.
+GIGACHAT_CA_BUNDLE = os.environ.get('GIGACHAT_CA_BUNDLE', '')
 
 # --- Безопасность -------------------------------------------------------
 

@@ -31,6 +31,17 @@ const TYPE_LABELS: Record<string, string> = {
   link: 'ссылка',
 };
 
+/**
+ * Названия провайдеров в ответе. Словарь, а не тернарный оператор:
+ * провайдеров уже три, и новый не должен показываться как «локальные
+ * правила» — человек обязан видеть, кто на самом деле ответил.
+ */
+const PROVIDER_LABELS: Record<string, string> = {
+  local: 'Локальные правила',
+  gigachat: 'GigaChat',
+  yandex: 'YandexGPT',
+};
+
 export function AssistantScreen({
   projectId,
   projectName,
@@ -244,9 +255,7 @@ export function AssistantScreen({
                     <header>
                       <span className="billing__eyebrow">Ответ</span>
                       <b>
-                        {result.provider === 'yandex'
-                          ? 'YandexGPT'
-                          : 'Локальные правила'}
+                        {PROVIDER_LABELS[result.provider] ?? result.provider}
                       </b>
                     </header>
                     <p className="assistant__summary">{result.summary}</p>

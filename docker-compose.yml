@@ -167,9 +167,14 @@ services:
       # Внешний адрес опубликованных сайтов. Пусто — относительный
       # префикс /sites/<адрес>/.
       PUBLICATION_BASE_URL: ${PUBLICATION_BASE_URL:-}
-      # ИИ-помощник: auto берёт YandexGPT при заданном ключе, иначе
-      # локальные правила. Локальный режим работает офлайн и без ключа.
+      # ИИ-помощник: auto берёт GigaChat, затем YandexGPT при заданных
+      # ключах, иначе локальные правила. Локальный режим работает офлайн
+      # и без ключа.
       AI_PROVIDER: ${AI_PROVIDER:-auto}
+      GIGACHAT_AUTH_KEY: ${GIGACHAT_AUTH_KEY:-}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat}
+      GIGACHAT_CA_BUNDLE: ${GIGACHAT_CA_BUNDLE:-}
       YANDEX_GPT_API_KEY: ${YANDEX_GPT_API_KEY:-}
       YANDEX_GPT_FOLDER_ID: ${YANDEX_GPT_FOLDER_ID:-}
       YANDEX_GPT_MODEL: ${YANDEX_GPT_MODEL:-yandexgpt-lite}

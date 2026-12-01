@@ -1,10 +1,10 @@
-"""Провайдеры помощника: локальные правила и YandexGPT.
+"""Провайдеры помощника: локальные правила, GigaChat и YandexGPT.
 
-Провайдеров два, и это не временная заглушка. Локальные правила дают
+Провайдеров три, и это не временная заглушка. Локальные правила дают
 полезный ответ без сети и без ключа, поэтому пакет остаётся рабочим
-офлайн и в self-hosted (ТЗ п.16.4). YandexGPT подключается
-переменными окружения и даёт развёрнутые формулировки, но не является
-условием работы помощника.
+офлайн и в self-hosted (ТЗ п.16.4). Внешние модели (GigaChat, YandexGPT)
+подключаются переменными окружения и дают развёрнутые формулировки, но
+не являются условием работы помощника.
 
 Наружу уходит только описание, которое человек ввёл сам, и сводка
 проекта (число страниц и записей). Содержимое страниц и данные
@@ -15,8 +15,12 @@ from __future__ import annotations
 
 import json
 import logging
+import ssl
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 
 from django.conf import settings
 
@@ -33,6 +37,7 @@ TIMEOUT = 25
 
 PROVIDER_TITLES = {
     'local': 'Локальные правила',
+    'gigachat': 'GigaChat',
     'yandex': 'YandexGPT',
 }
 
@@ -67,39 +72,64 @@ class AssistantResult:
         }
 
 
+def _gigachat_ready() -> bool:
+    return bool(settings.GIGACHAT_AUTH_KEY)
+
+
+def _yandex_ready() -> bool:
+    return bool(settings.YANDEX_GPT_API_KEY and settings.YANDEX_GPT_FOLDER_ID)
+
+
 def provider_code() -> str:
     """Какой провайдер выбран настройками.
 
-    `auto` означает «YandexGPT, если он настроен, иначе локальные
-    правила». Так стенд и self-hosted не требуют ключа, а облако с
-    ключом не требует отдельного переключателя.
+    `auto` означает «первая настроенная внешняя модель, иначе локальные
+    правила». Порядок фиксирован: GigaChat, затем YandexGPT. Фиксирован
+    он намеренно — иначе на стенде с двумя ключами один и тот же запрос
+    отвечал бы разными моделями, а журнал расхода показывал бы разные
+    источники без объяснения. Так self-hosted и стенд не требуют ключа,
+    а облако с ключом не требует отдельного переключателя.
     """
     configured = (settings.AI_PROVIDER or 'auto').lower()
     if configured == 'auto':
-        ready = bool(
-            settings.YANDEX_GPT_API_KEY and settings.YANDEX_GPT_FOLDER_ID
-        )
-        return 'yandex' if ready else 'local'
+        if _gigachat_ready():
+            return 'gigachat'
+        if _yandex_ready():
+            return 'yandex'
+        return 'local'
     return configured
 
 
 def provider_info() -> dict:
     """Провайдер и его готовность для экрана помощника.
 
-    Готовность отдаётся отдельно от кода: если выбран YandexGPT без
-    ключа, экран должен сказать об этом до нажатия кнопки, а не
-    показать 502 после.
+    Готовность отдаётся отдельно от кода: если выбран GigaChat или
+    YandexGPT без ключа, экран должен сказать об этом до нажатия
+    кнопки, а не показать 502 после.
     """
     code = provider_code()
-    ready = code == 'local' or bool(
-        settings.YANDEX_GPT_API_KEY and settings.YANDEX_GPT_FOLDER_ID
-    )
+    ready = {
+        'local': True,
+        'gigachat': _gigachat_ready(),
+        'yandex': _yandex_ready(),
+    }.get(code, False)
+
     if code == 'local':
         detail = (
             'Внешняя модель не подключена: структура строится локальными '
             'правилами. Это работает офлайн и без ключа.'
         )
-    elif ready:
+    elif code == 'gigachat' and ready:
+        detail = (
+            'Ответы готовит GigaChat. На сервер отправляется только '
+            'ваше описание и сводка проекта, без содержимого страниц.'
+        )
+    elif code == 'gigachat':
+        detail = (
+            'Выбран GigaChat, но ключ не задан. Укажите '
+            'GIGACHAT_AUTH_KEY или верните AI_PROVIDER=local.'
+        )
+    elif code == 'yandex' and ready:
         detail = (
             'Ответы готовит YandexGPT. На сервер отправляется только '
             'ваше описание и сводка проекта, без содержимого страниц.'
@@ -113,7 +143,7 @@ def provider_info() -> dict:
     return {
         'code': code,
         'title': PROVIDER_TITLES.get(code, code),
-        'external': code == 'yandex',
+        'external': code in ('gigachat', 'yandex'),
         'ready': ready,
         'detail': detail,
     }
@@ -123,12 +153,19 @@ def get_provider():
     """Экземпляр выбранного провайдера.
 
     Ошибка конфигурации — исключение, а не тихий переход на локальные
-    правила: иначе владелец облака решил бы, что платит за YandexGPT,
-    хотя получает шаблонные подсказки.
+    правила: иначе владелец облака решил бы, что платит за внешнюю
+    модель, хотя получает шаблонные подсказки.
     """
     code = provider_code()
     if code == 'local':
         return LocalProvider()
+    if code == 'gigachat':
+        if not settings.GIGACHAT_AUTH_KEY:
+            raise ProviderError(
+                'GigaChat выбран, но не настроен: задайте '
+                'GIGACHAT_AUTH_KEY.'
+            )
+        return GigaChatProvider()
     if code == 'yandex':
         if not settings.YANDEX_GPT_API_KEY or not settings.YANDEX_GPT_FOLDER_ID:
             raise ProviderError(
@@ -444,6 +481,270 @@ class LocalProvider:
 
 
 # ---------------------------------------------------------------------
+#  Общий промпт для внешних моделей
+# ---------------------------------------------------------------------
+
+
+def prompt_messages(
+    action: Action,
+    description: str,
+    context: dict,
+) -> list[tuple[str, str]]:
+    """Роли и тексты сообщений — общие для всех внешних моделей.
+
+    Провайдеры различаются форматом (YandexGPT ждёт `text`, GigaChat —
+    `content`), но смысл промпта обязан совпадать: иначе смена модели
+    меняла бы не формулировки, а сами рекомендации, и сравнить их было
+    бы нельзя.
+    """
+    system = (
+        'Ты помощник по структуре сайтов на платформе AuraBuilder. '
+        'Отвечай только JSON-объектом без markdown и пояснений. '
+        'Пиши по-русски. Не выдумывай модули и поля, которых нет '
+        'в инструкции. Не сочиняй тексты для сайта: ты предлагаешь '
+        'структуру, а не готовый контент.'
+    )
+    user = (
+        f'{action.instruction}\n\n'
+        f'Описание пользователя: {description or "не задано"}\n\n'
+        f'Сводка проекта: {json.dumps(context, ensure_ascii=False)}'
+    )
+    return [('system', system), ('user', user)]
+
+
+# ---------------------------------------------------------------------
+#  GigaChat
+# ---------------------------------------------------------------------
+
+
+#: Токен доступа по ключу авторизации: {ключ: (токен, истекает в мс)}.
+#: Живёт в памяти процесса, а не в базе: это не данные пользователя, и
+#: после перезапуска его дешевле получить заново, чем хранить секрет.
+_TOKENS: dict[str, tuple[str, float]] = {}
+
+#: Запас до истечения токена. Запрос, отправленный за секунду до конца
+#: срока, придёт уже с просроченным токеном и получит 401.
+_TOKEN_MARGIN_MS = 60_000
+
+
+class _TokenRejected(Exception):
+    """GigaChat ответил 401: токен истёк или отозван."""
+
+
+class GigaChatProvider:
+    """GigaChat через API Сбера.
+
+    Два запроса: OAuth за токеном и сам чат. Токен живёт около 30 минут,
+    поэтому кешируется в памяти процесса — иначе каждый ответ стоил бы
+    двух походов в сеть и упирался бы в лимит авторизаций.
+
+    Ключ в настройках — не токен, а строка «client_id:client_secret» в
+    base64: из неё Сбер и выдаёт токен. Поэтому ключ нужен только для
+    OAuth, а в запросах к модели его нет.
+
+    Сертификат GigaChat подписан корневым сертификатом Минцифры. На
+    системах, где он не установлен, путь задаётся в GIGACHAT_CA_BUNDLE;
+    иначе urllib честно откажется проверять соединение, и это лучше,
+    чем отключить проверку сертификата.
+    """
+
+    name = 'gigachat'
+    oauth_endpoint = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
+    chat_endpoint = (
+        'https://gigachat.devices.sberbank.ru/api/v1/chat/completions'
+    )
+
+    def __init__(
+        self,
+        auth_key: str | None = None,
+        scope: str | None = None,
+        model: str | None = None,
+        ca_bundle: str | None = None,
+        oauth_endpoint: str | None = None,
+        chat_endpoint: str | None = None,
+    ) -> None:
+        self.auth_key = auth_key or settings.GIGACHAT_AUTH_KEY
+        self.scope = scope or settings.GIGACHAT_SCOPE
+        self.model = model or settings.GIGACHAT_MODEL
+        self.ca_bundle = (
+            ca_bundle if ca_bundle is not None else settings.GIGACHAT_CA_BUNDLE
+        )
+        self.oauth_endpoint = oauth_endpoint or self.oauth_endpoint
+        self.chat_endpoint = chat_endpoint or self.chat_endpoint
+
+    def generate(
+        self,
+        action: Action,
+        description: str,
+        context: dict,
+    ) -> AssistantResult:
+        payload = {
+            'model': self.model,
+            'temperature': 0.2,
+            'max_tokens': 1500,
+            'messages': self.messages(action, description, context),
+        }
+        try:
+            return self._send_chat(payload, self._access_token())
+        except _TokenRejected:
+            # Токен мог истечь между кешем и запросом: обновляем один раз.
+            # Второй отказ — это уже неверный ключ, а не гонка.
+            try:
+                return self._send_chat(
+                    payload, self._access_token(force=True),
+                )
+            except _TokenRejected as exc:
+                raise ProviderError(
+                    'GigaChat отклонил токен даже после обновления. '
+                    'Проверьте GIGACHAT_AUTH_KEY и GIGACHAT_SCOPE.'
+                ) from exc
+
+    def messages(
+        self,
+        action: Action,
+        description: str,
+        context: dict,
+    ) -> list[dict]:
+        """Сообщения модели. Отдельный метод — его можно проверить без сети."""
+        return [
+            {'role': role, 'content': text}
+            for role, text in prompt_messages(action, description, context)
+        ]
+
+    # -- сеть -----------------------------------------------------------
+
+    def _ssl_context(self):
+        if not self.ca_bundle:
+            return None
+        try:
+            return ssl.create_default_context(cafile=self.ca_bundle)
+        except OSError as exc:
+            logger.error('Не удалось прочитать GIGACHAT_CA_BUNDLE: %s', exc)
+            raise ProviderError(
+                'Файл сертификата GigaChat (GIGACHAT_CA_BUNDLE) не читается. '
+                'Проверьте путь и формат .pem.'
+            ) from exc
+
+    def _urlopen(self, request):
+        """Открывает запрос, превращая сетевые сбои в понятный отказ."""
+        try:
+            return urllib.request.urlopen(
+                request, timeout=TIMEOUT, context=self._ssl_context(),
+            )
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, ssl.SSLError) as exc:
+            logger.warning('GigaChat недоступен: %s', exc)
+            reason = getattr(exc, 'reason', exc)
+            if isinstance(reason, ssl.SSLError) or isinstance(exc, ssl.SSLError):
+                raise ProviderError(
+                    'Не удалось проверить сертификат GigaChat. Установите '
+                    'корневой сертификат Минцифры и укажите путь к нему в '
+                    'GIGACHAT_CA_BUNDLE.'
+                ) from exc
+            raise ProviderError(
+                'Не удалось связаться с GigaChat. Проверьте сеть или '
+                'вернитесь к локальным подсказкам.'
+            ) from exc
+
+    def _access_token(self, force: bool = False) -> str:
+        cache_key = f'{self.auth_key}|{self.scope}'
+        now = time.time() * 1000
+        cached = _TOKENS.get(cache_key)
+        if cached and not force and cached[1] - _TOKEN_MARGIN_MS > now:
+            return cached[0]
+
+        body = urllib.parse.urlencode({'scope': self.scope}).encode('ascii')
+        request = urllib.request.Request(
+            self.oauth_endpoint,
+            data=body,
+            method='POST',
+            headers={
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': 'application/json',
+                # RUID обязателен: Сбер просит уникальный идентификатор
+                # запроса, чтобы разбирать обращения в поддержку.
+                'RUID': str(uuid.uuid4()),
+                'Authorization': f'Basic {self.auth_key}',
+            },
+        )
+        try:
+            with self._urlopen(request) as response:
+                raw = response.read().decode('utf-8')
+        except urllib.error.HTTPError as exc:
+            logger.warning('GigaChat OAuth ответил кодом %s', exc.code)
+            if exc.code in (400, 401, 403):
+                raise ProviderError(
+                    'GigaChat не принял ключ авторизации. Проверьте '
+                    'GIGACHAT_AUTH_KEY и область доступа GIGACHAT_SCOPE.'
+                ) from exc
+            raise ProviderError(
+                'GigaChat временно недоступен. Попробуйте позже: кредиты '
+                'за неудачный запрос не списываются.'
+            ) from exc
+
+        try:
+            data = json.loads(raw)
+            token = str(data['access_token'])
+            expires_at = float(data.get('expires_at') or 0)
+        except (ValueError, KeyError, TypeError) as exc:
+            logger.warning('Неожиданный ответ GigaChat OAuth: %s', raw[:300])
+            raise ProviderError(
+                'GigaChat выдал токен в неизвестном формате. Попробуйте '
+                'ещё раз.'
+            ) from exc
+        if expires_at <= now:
+            # Поле могло не прийти или быть в секундах: тогда считаем по
+            # нижней границе срока, а не кешируем «просроченный» токен.
+            expires_at = now + 25 * 60 * 1000
+        _TOKENS[cache_key] = (token, expires_at)
+        return token
+
+    def _send_chat(self, payload: dict, token: str) -> AssistantResult:
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        request = urllib.request.Request(
+            self.chat_endpoint,
+            data=body,
+            method='POST',
+            headers={
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'Authorization': f'Bearer {token}',
+            },
+        )
+        try:
+            with self._urlopen(request) as response:
+                raw = response.read().decode('utf-8')
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                # Не ProviderError: generate обновит токен и повторит.
+                raise _TokenRejected() from exc
+            logger.warning('GigaChat ответил кодом %s', exc.code)
+            if exc.code == 429:
+                raise ProviderError(
+                    'GigaChat ограничил частоту запросов. Подождите минуту '
+                    'и повторите: кредиты не списаны.'
+                ) from exc
+            raise ProviderError(
+                'GigaChat временно недоступен. Попробуйте позже: кредиты '
+                'за неудачный запрос не списываются.'
+            ) from exc
+
+        try:
+            data = json.loads(raw)
+            text = data['choices'][0]['message']['content']
+            tokens = int(data.get('usage', {}).get('total_tokens', 0))
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            logger.warning('Неожиданный ответ GigaChat: %s', raw[:300])
+            raise ProviderError(
+                'GigaChat ответил в неизвестном формате. Попробуйте ещё раз.'
+            ) from exc
+
+        summary, items = parse_model_text(text)
+        return AssistantResult(summary, items, self.name, tokens)
+
+
+# ---------------------------------------------------------------------
 #  YandexGPT
 # ---------------------------------------------------------------------
 
@@ -537,21 +838,9 @@ class YandexGptProvider:
         context: dict,
     ) -> list[dict]:
         """Сообщения модели. Отдельный метод — его можно проверить без сети."""
-        system = (
-            'Ты помощник по структуре сайтов на платформе AuraBuilder. '
-            'Отвечай только JSON-объектом без markdown и пояснений. '
-            'Пиши по-русски. Не выдумывай модули и поля, которых нет '
-            'в инструкции. Не сочиняй тексты для сайта: ты предлагаешь '
-            'структуру, а не готовый контент.'
-        )
-        user = (
-            f'{action.instruction}\n\n'
-            f'Описание пользователя: {description or "не задано"}\n\n'
-            f'Сводка проекта: {json.dumps(context, ensure_ascii=False)}'
-        )
         return [
-            {'role': 'system', 'text': system},
-            {'role': 'user', 'text': user},
+            {'role': role, 'text': text}
+            for role, text in prompt_messages(action, description, context)
         ]
 
 
@@ -613,12 +902,14 @@ def _clean_items(raw) -> list[dict]:
 
 __all__ = [
     'AssistantResult',
+    'GigaChatProvider',
     'LocalProvider',
     'PROVIDER_TITLES',
     'ProviderError',
     'YandexGptProvider',
     'get_provider',
     'parse_model_text',
+    'prompt_messages',
     'provider_code',
     'provider_info',
 ]
