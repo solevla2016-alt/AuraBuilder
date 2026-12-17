@@ -17,7 +17,8 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
@@ -25,16 +26,17 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from . import downloads
+from .email_status import email_verification_required
 from .models import UserConsent
 from .serializers import (
     ConsentSerializer,
     LoginSerializer,
     RegisterSerializer,
     UserSerializer,
-    get_client_ip,
     record_consent,
 )
 from .permissions import IsAuthenticatedUser
+from .verification import issue_confirmation
 
 User = get_user_model()
 
@@ -43,9 +45,12 @@ class RegisterView(APIView):
     """Регистрация.
 
     Токены не выдаются: ТЗ п.9.3 требует подтверждения email перед
-    входом. Подтверждение закроет этап 8 вместе с Яндекс 360; до него
-    новый пользователь может войти сразу, а доступ к чужим проектам
-    у него всё равно невозможен — проектов нет.
+    входом. Когда подтверждение включено, сервер сразу отправляет
+    письмо со ссылкой, а вход до перехода по ней отвечает отказом с
+    подсказкой. Флаг в ответе говорит клиенту, ждать ли письмо: при
+    выключенной проверке (локальная разработка, self-hosted) аккаунт
+    готов сразу, и экран входа не должен отправлять человека к почте,
+    куда ничего не приходило.
 
     В self-hosted регистрация закрыта (REGISTRATION_OPEN=False):
     установка принадлежит одной организации, и первый аккаунт создаёт
@@ -73,7 +78,16 @@ class RegisterView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         record_consent(request, user)
-        return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
+        verification_required = email_verification_required()
+        if verification_required:
+            issue_confirmation(user, request)
+        return Response(
+            {
+                'user': UserSerializer(user).data,
+                'emailVerificationRequired': verification_required,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class LoginView(APIView):
@@ -84,7 +98,23 @@ class LoginView(APIView):
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            errors = serializer.errors
+            non_field = errors.get('non_field_errors')
+            if non_field and getattr(non_field[0], 'code', None) == (
+                'email_not_verified'
+            ):
+                # Клиенту нужен плоский код: по нему экран входа
+                # открывает форму повторной отправки письма, не сверяя
+                # текст сообщения.
+                return Response(
+                    {
+                        'detail': str(non_field[0]),
+                        'code': 'email_not_verified',
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            raise ValidationError(errors)
         user = serializer.validated_data['user']
 
         user.last_login = timezone.now()
@@ -174,28 +204,6 @@ class ConsentView(APIView):
         consent.revoked_at = timezone.now()
         consent.save(update_fields=['revoked_at'])
         return Response(ConsentSerializer(consent).data)
-
-
-class RegisterKeyView(APIView):
-    """Смена и подтверждение email.
-
-    Подтверждение требует письма (Яндекс 360, этап 8), поэтому сейчас
-    доступно только получение ключа для офлайн-проверки: без него
-    подтверждённый адрес не выдаётся. Заглушка оставлена явно, чтобы
-    фронт мог звать адрес и получать внятный ответ, а не 404.
-    """
-
-    permission_classes = [IsAuthenticatedUser]
-
-    def post(self, request):
-        return Response(
-            {
-                'detail': 'Подтверждение email заработает вместе с этапом 8.',
-                'email': request.user.email,
-                'ip': get_client_ip(request),
-            },
-            status=status.HTTP_501_NOT_IMPLEMENTED,
-        )
 
 
 class DownloadTicketView(APIView):

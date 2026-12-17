@@ -25,17 +25,31 @@
  *    письма — это ещё одна вкладка этой формы: уводить человека на
  *    другую страницу ради одного поля значило бы терять введённый
  *    логин.
+ *
+ * 6. После регистрации с подтверждением email вход не выполняется:
+ *    сервер токенов не выдал бы всё равно. Форма переключается на вход
+ *    и предлагает повторно отправить письмо, если первое не дошло.
+ *    Признак «нужно подтверждение» берётся из ответа регистрации, а не
+ *    только из конфигурации: если /api/config/ не успел ответить, экран
+ *    всё равно поведёт себя правильно.
+ *
+ * 7. Повторная отправка письма — отдельный режим с полем email. После
+ *    неудачного входа человек часто помнит только логин, а не адрес:
+ *    без отдельного поля кнопка «отправить ещё раз» была бы недоступна.
+ *    Вход с неподтверждённым адресом сразу открывает этот режим,
+ *    отличая причину по коду ответа, а не по тексту сообщения.
  */
 
 import { useState } from 'react';
 import { ApiError, api, type LoginResult, type UserProfile } from './api';
 import { clearTokens, hasSession } from './api';
 
-type Mode = 'login' | 'register' | 'forgot';
+type Mode = 'login' | 'register' | 'forgot' | 'resend';
 
 export function AuthScreen({
   onSignedIn,
   registrationOpen = true,
+  emailVerificationRequired = false,
 }: {
   /**
    * Передаётся профиль, а не пустой сигнал: иначе приложению пришлось
@@ -49,6 +63,8 @@ export function AuthScreen({
    * спрятать единственный способ завести аккаунт в облаке.
    */
   registrationOpen?: boolean;
+  /** Показывать ли подсказку про письмо после регистрации. */
+  emailVerificationRequired?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>('login');
   const [login, setLogin] = useState('');
@@ -59,6 +75,8 @@ export function AuthScreen({
   const [error, setError] = useState<string | null>(null);
   /** Ответ сервера на запрос письма: одинаковый для любого адреса. */
   const [notice, setNotice] = useState<string | null>(null);
+  /** Адрес, на который нужно повторно отправить письмо подтверждения. */
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Конфигурация приходит после первого рендера. Если в этот момент
   // открыта вкладка регистрации, она должна исчезнуть вместе с формой,
@@ -81,24 +99,72 @@ export function AuthScreen({
         setBusy(false);
         return;
       }
+      if (effectiveMode === 'resend') {
+        // Ответ тот же для любого адреса — им нельзя проверить, есть ли
+        // такой аккаунт. Показываем его как есть.
+        const answer = await api.resendConfirmation(email.trim());
+        setNotice(answer.detail);
+        setBusy(false);
+        return;
+      }
       if (effectiveMode === 'login') {
         const result: LoginResult = await api.login(login.trim(), password);
+        setPendingEmail(null);
         onSignedIn(result.user);
       } else {
-        await api.register({
+        const created = await api.register({
           username: username.trim(),
           email: email.trim(),
           password,
           consent_pdn: consent,
         });
-        // Сразу вход: подтверждение email появится вместе с этапом 8,
-        // а сейчас регистрация была бы тупиком — зарегистрировался
-        // и не смог войти.
+        if (created.emailVerificationRequired) {
+          // Токенов нет: сервер выдаст их только после подтверждения.
+          // Переключаемся на вход и оставляем подсказку с кнопкой
+          // повторной отправки — пароль уже не нужен.
+          setEmail(created.user.email);
+          setPendingEmail(created.user.email);
+          setLogin(created.user.username);
+          setPassword('');
+          setMode('login');
+          setNotice(
+            `Аккаунт создан. Мы отправили письмо со ссылкой на ${created.user.email}. ` +
+              'Перейдите по ней, чтобы войти.',
+          );
+          setBusy(false);
+          return;
+        }
+        // Подтверждение выключено (локальная разработка, self-hosted):
+        // аккаунт готов сразу, поэтому входим без лишнего шага.
         const result = await api.login(username.trim(), password);
+        setPendingEmail(null);
         onSignedIn(result.user);
       }
     } catch (e) {
+      // Неподтверждённый адрес — единственная ошибка входа, после
+      // которой имеет смысл открыть форму повторной отправки письма.
+      // Причину берём из кода, а не из текста: текст могут поправить.
+      if (e instanceof ApiError && e.code === 'email_not_verified') {
+        const typed = login.trim();
+        if (typed.includes('@')) setEmail(typed);
+        setPendingEmail(null);
+        setMode('resend');
+      }
       setError(authErrorText(e));
+      setBusy(false);
+    }
+  }
+
+  async function resendPending() {
+    if (busy || !pendingEmail) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const answer = await api.resendConfirmation(pendingEmail.trim());
+      setNotice(answer.detail);
+    } catch (e) {
+      setError(authErrorText(e));
+    } finally {
       setBusy(false);
     }
   }
@@ -111,8 +177,12 @@ export function AuthScreen({
           <h1>AuraBuilder</h1>
         </div>
 
-        {effectiveMode === 'forgot' ? (
-          <h2 className="auth__heading">Восстановление пароля</h2>
+        {effectiveMode === 'forgot' || effectiveMode === 'resend' ? (
+          <h2 className="auth__heading">
+            {effectiveMode === 'forgot'
+              ? 'Восстановление пароля'
+              : 'Подтверждение email'}
+          </h2>
         ) : (
           <div className="auth__tabs" role="tablist">
             <button
@@ -122,6 +192,7 @@ export function AuthScreen({
               className={effectiveMode === 'login' ? 'auth__tab is-active' : 'auth__tab'}
               onClick={() => {
                 setMode('login');
+                setPendingEmail(null);
                 setError(null);
                 setNotice(null);
               }}
@@ -136,6 +207,7 @@ export function AuthScreen({
                 className={effectiveMode === 'register' ? 'auth__tab is-active' : 'auth__tab'}
                 onClick={() => {
                   setMode('register');
+                  setPendingEmail(null);
                   setError(null);
                   setNotice(null);
                 }}
@@ -182,6 +254,11 @@ export function AuthScreen({
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
+              {emailVerificationRequired ? (
+                <span className="auth__hint">
+                  На этот адрес придёт письмо для подтверждения.
+                </span>
+              ) : null}
             </label>
           </>
         ) : (
@@ -197,13 +274,14 @@ export function AuthScreen({
               required
             />
             <span className="auth__hint">
-              Пришлём ссылку на этот адрес. Он должен совпадать с адресом
-              аккаунта.
+              {effectiveMode === 'resend'
+                ? 'Если адрес зарегистрирован и ещё не подтверждён, пришлём новую ссылку.'
+                : 'Пришлём ссылку на этот адрес. Он должен совпадать с адресом аккаунта.'}
             </span>
           </label>
         )}
 
-        {effectiveMode === 'forgot' ? null : (
+        {effectiveMode === 'forgot' || effectiveMode === 'resend' ? null : (
           <label className="auth__field">
             <span className="auth__label">Пароль</span>
             <input
@@ -223,17 +301,32 @@ export function AuthScreen({
         )}
 
         {effectiveMode === 'login' ? (
-          <button
-            type="button"
-            className="auth__link"
-            onClick={() => {
-              setMode('forgot');
-              setError(null);
-              setNotice(null);
-            }}
-          >
-            Забыли пароль?
-          </button>
+          <>
+            <button
+              type="button"
+              className="auth__link"
+              onClick={() => {
+                setMode('forgot');
+                setPendingEmail(null);
+                setError(null);
+                setNotice(null);
+              }}
+            >
+              Забыли пароль?
+            </button>
+            <button
+              type="button"
+              className="auth__link"
+              onClick={() => {
+                setMode('resend');
+                setPendingEmail(null);
+                setError(null);
+                setNotice(null);
+              }}
+            >
+              Не пришло письмо с подтверждением?
+            </button>
+          </>
         ) : null}
 
         {effectiveMode === 'register' ? (
@@ -262,6 +355,17 @@ export function AuthScreen({
           </p>
         ) : null}
 
+        {pendingEmail && effectiveMode === 'login' ? (
+          <button
+            type="button"
+            className="auth__link auth__link--center"
+            onClick={resendPending}
+            disabled={busy}
+          >
+            Отправить письмо ещё раз
+          </button>
+        ) : null}
+
         <button className="auth__submit" type="submit" disabled={busy}>
           {busy
             ? 'Подождите…'
@@ -269,10 +373,12 @@ export function AuthScreen({
               ? 'Войти'
               : effectiveMode === 'register'
                 ? 'Создать аккаунт'
-                : 'Отправить ссылку'}
+                : effectiveMode === 'resend'
+                  ? 'Отправить письмо'
+                  : 'Отправить ссылку'}
         </button>
 
-        {effectiveMode === 'forgot' ? (
+        {effectiveMode === 'forgot' || effectiveMode === 'resend' ? (
           <button
             type="button"
             className="auth__link auth__link--center"

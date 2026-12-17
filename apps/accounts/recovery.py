@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import secrets
 
@@ -20,24 +19,21 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .email_status import email_verification_required, email_verified
 from .emails import reset_password_body, send_mail
 from .models import PasswordReset
 from .permissions import IsAuthenticatedUser
 from .serializers import audit_account, get_client_ip
+from .tokens import hash_token
+from .verification import mark_email_verified
 
 logger = logging.getLogger(__name__)
 
 User = get_user_model()
 
-
-def _hash_key(key: str) -> str:
-    """Хэш ключа из письма.
-
-    В таблице лежит только хэш: копия базы не должна позволять войти
-    под пользователем. Ключ — случайная строка, поэтому растяжения
-    пароля здесь не нужно: перебор по сети бессмысленен.
-    """
-    return hashlib.sha256(key.encode('utf-8')).hexdigest()
+#: Префикс ключа-доказательства для подтверждения через письмо смены
+#: пароля. Свой префикс отделяет такие записи от обычных ключей.
+_PASSWORD_RESET_PROOF = 'password-reset:'
 
 
 def _reset_link(key: str) -> str:
@@ -106,7 +102,7 @@ class PasswordResetRequestView(APIView):
         key = secrets.token_urlsafe(32)
         PasswordReset.objects.create(
             user=user,
-            key_hash=_hash_key(key),
+            key_hash=hash_token(key),
             requested_ip=get_client_ip(request),
             expires_at=timezone.now() + timezone.timedelta(
                 minutes=PasswordReset.TTL_MINUTES,
@@ -140,7 +136,7 @@ class PasswordResetConfirmView(APIView):
         key = serializer.validated_data['token']
 
         reset = PasswordReset.objects.filter(
-            key_hash=_hash_key(key),
+            key_hash=hash_token(key),
         ).select_related('user').first()
         if reset is None:
             return Response({'detail': 'Ссылка недействительна.'},
@@ -164,6 +160,14 @@ class PasswordResetConfirmView(APIView):
         user.save(update_fields=['password'])
         reset.used_at = timezone.now()
         reset.save(update_fields=['used_at'])
+
+        # Письмо со ссылкой ушло на тот же адрес, что и подтверждение,
+        # и переход по нему доказывает доступ к почте. Иначе человек
+        # получил бы токены здесь, но не смог войти после их истечения.
+        if email_verification_required() and not email_verified(user):
+            mark_email_verified(
+                user, proof=f'{_PASSWORD_RESET_PROOF}{reset.key_hash}',
+            )
 
         # Старые сессии закрываются: пароль меняли не для того, чтобы
         # оставить входы того, кто был им до смены.

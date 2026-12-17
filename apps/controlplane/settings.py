@@ -381,9 +381,10 @@ LOGIN_ATTEMPT_WINDOW_MINUTES = int(
 # Ключа нет — платформа не хранит чужие пароли вовсе и отвечает 503
 # с объяснением. Это осознанный отказ: сохранить их открытыми значило
 # бы вернуть ровно то, что шифрование убирает.
-# Адрес платформы в открытом мире: он попадает в ссылку Mini App и
-# в настройку кнопки меню бота, поэтому задаётся явно — иначе бот
-# получил бы ссылку на 127.0.0.1 и молча перестал бы работать.
+# Адрес платформы в открытом мире: он попадает в ссылки из писем
+# (/confirm-email/, /reset-password/), в ссылку Mini App и в настройку
+# кнопки меню бота, поэтому задаётся явно — иначе письмо получило бы
+# относительный путь, а бот — ссылку на 127.0.0.1, и оба молча не работали.
 PLATFORM_BASE_URL = os.environ.get('PLATFORM_BASE_URL', '')
 
 DJANGO_SECRET_ENCRYPTION_KEYS = os.environ.get(
@@ -514,9 +515,15 @@ if DEBUG and env_bool('DJANGO_CORS_ENABLED', True):
 
 # --- Email ---------------------------------------------------------------
 
-# Яндекс 360 SMTP — основной провайдер (ТЗ п.7.6).
+# Яндекс 360 SMTP — основной провайдер (ТЗ п.7.6). В разработке без
+# переменной письма печатаются в консоль, а в продакшене (DEBUG=0)
+# уходят через SMTP: console backend там означал бы, что письмо о
+# восстановлении пароля или подтверждении адреса никто не получит.
 EMAIL_BACKEND = os.environ.get(
-    'DJANGO_EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend'
+    'DJANGO_EMAIL_BACKEND',
+    'django.core.mail.backends.console.EmailBackend'
+    if DEBUG
+    else 'django.core.mail.backends.smtp.EmailBackend',
 )
 EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.yandex.ru')
 EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '465'))
@@ -525,6 +532,23 @@ EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', True)
 EMAIL_TIMEOUT = 10
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'no-reply@aurabuilder.ru')
+
+# Куда уходит письмо, когда основной SMTP не отвечает три раза подряд
+# (accounts/emails.py). По умолчанию — в память процесса: без настроенного
+# relay письмо не теряется молча, но и не уходит наружу. В эксплуатации
+# здесь должен стоять локальный relay (sendmail/файл/Mailpit), если он есть.
+EMAIL_FALLBACK_BACKEND = os.environ.get(
+    'EMAIL_FALLBACK_BACKEND',
+    'django.core.mail.backends.locmem.EmailBackend',
+)
+
+# Подтверждение email при регистрации (ТЗ п.9.3). В облаке включено по
+# умолчанию: пока адрес не подтверждён, вход не выдаёт токенов. В
+# self-hosted регистрация закрыта, подтверждать нечего, поэтому там флаг
+# выключен. Явное REQUIRE_EMAIL_VERIFICATION=0/1 перекрывает оба режима.
+REQUIRE_EMAIL_VERIFICATION = env_flag(
+    'REQUIRE_EMAIL_VERIFICATION', not DEBUG and not SELF_HOSTED,
+)
 
 # --- Логирование --------------------------------------------------------
 

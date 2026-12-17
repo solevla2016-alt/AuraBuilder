@@ -39,6 +39,10 @@ def config(request):
             'mode': settings.DEPLOYMENT_MODE,
             'registrationOpen': settings.REGISTRATION_OPEN,
             'billingEnabled': settings.BILLING_ENABLED,
+            # Нужен экрану входа до всякой регистрации: показывать ли
+            # предупреждение о подтверждении почты и поле повторной
+            # отправки письма.
+            'emailVerificationRequired': settings.REQUIRE_EMAIL_VERIFICATION,
         },
     )
 

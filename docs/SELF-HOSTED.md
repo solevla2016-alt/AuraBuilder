@@ -94,9 +94,18 @@ docker compose exec -e STEND_OWNER_PASSWORD='<пароль>' api \
 
 Эти и остальные настройки из `.env.example` проброшены в `compose`:
 `DJANGO_SECRET_ENCRYPTION_KEYS` (кольцо ключей), `PLATFORM_BASE_URL`,
-`PUBLICATION_BASE_URL`, `AI_PROVIDER` и `YANDEX_GPT_*`. ИИ по умолчанию
-в режиме `auto`: с ключом и каталогом работает YandexGPT, без них —
-локальные правила, которым сеть не нужна.
+`PUBLICATION_BASE_URL`, `EMAIL_*`, `REQUIRE_EMAIL_VERIFICATION`,
+`AI_PROVIDER` и `YANDEX_GPT_*`. ИИ по умолчанию в режиме `auto`: с
+ключом и каталогом работает YandexGPT, без них — локальные правила,
+которым сеть не нужна.
+
+Почта: подтверждение email при регистрации в self-hosted выключено
+(`REQUIRE_EMAIL_VERIFICATION=0` по умолчанию) — владельца создаёт
+администратор, подтверждать ему нечего. Для восстановления пароля по
+письму задайте `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` и
+`PLATFORM_BASE_URL`: ссылка из письма строится от этого адреса, а без
+SMTP-пароля письмо после трёх ошибок уйдёт в резервный канал
+(`EMAIL_FALLBACK_BACKEND`).
 
 Вебхуки по умолчанию ходят только на публичные адреса: адрес задаёт
 участник проекта, а запрос уходит от имени платформы. Адреса внутренней

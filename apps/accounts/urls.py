@@ -7,7 +7,7 @@
 
 from django.urls import path
 
-from . import recovery, views
+from . import recovery, verification, views
 
 urlpatterns = [
     # Регистрация и вход
@@ -25,8 +25,15 @@ urlpatterns = [
     path('me/', views.MeView.as_view(), name='me'),
     path('consent/', views.ConsentView.as_view(), name='consent'),
 
-    # Заглушка подтверждения email: заработает вместе с этапом 8.
-    path('confirm-email/', views.RegisterKeyView.as_view(), name='confirm-email'),
+    # Подтверждение email при регистрации (ТЗ п.9.3). Повторное письмо
+    # объявлено раньше основного пути, чтобы 'resend' не разбирался как
+    # ключ подтверждения.
+    path('confirm-email/resend/',
+         verification.ResendConfirmationView.as_view(),
+         name='confirm-email-resend'),
+    path('confirm-email/',
+         verification.ConfirmEmailView.as_view(),
+         name='confirm-email'),
     # Восстановление пароля и удаление аккаунта (ТЗ п.13.1).
     path('password-reset/request/',
          recovery.PasswordResetRequestView.as_view(),

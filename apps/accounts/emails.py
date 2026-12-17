@@ -148,9 +148,43 @@ def reset_password_body(link: str, ttl_minutes: int) -> str:
     )
 
 
+def _hours_phrase(hours: int) -> str:
+    """«24 часа», а не «24 час»: письмо читает человек."""
+    tail_two = hours % 100
+    tail_one = hours % 10
+    if tail_one == 1 and tail_two != 11:
+        word = 'час'
+    elif 2 <= tail_one <= 4 and not 12 <= tail_two <= 14:
+        word = 'часа'
+    else:
+        word = 'часов'
+    return f'{hours} {word}'
+
+
+def confirm_email_body(link: str, ttl_hours: int) -> str:
+    """Текст письма с подтверждением адреса (ТЗ п.9.3).
+
+    Ссылка ведёт на страницу платформы, а не сразу в API: почтовые
+    сканеры и превью открывают ссылки сами, и одноразовый ключ сгорел бы
+    до того, как человек его нажал. На странице подтверждение запускается
+    отдельной кнопкой.
+    """
+    return (
+        'Здравствуйте!\n\n'
+        'Этот адрес указан при регистрации в AuraBuilder.\n'
+        'Чтобы подтвердить его, откройте ссылку:\n\n'
+        f'{link}\n\n'
+        f'Ссылка действует {_hours_phrase(ttl_hours)} и срабатывает '
+        'один раз.\n'
+        'Если вы не регистрировались, письмо можно удалить — без '
+        'подтверждения войти под этим адресом не получится.\n'
+    )
+
+
 __all__ = [
     'DeliveryResult',
     'FAILOVER_THRESHOLD',
+    'confirm_email_body',
     'failures',
     'on_failover',
     'reset_password_body',

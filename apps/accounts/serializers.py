@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import serializers
 
+from .email_status import email_verified
 from .models import AuditLog, Membership, Role, UserConsent
 
 User = get_user_model()
@@ -106,6 +107,17 @@ class LoginSerializer(serializers.Serializer):
         if user is not None and user.check_password(attrs['password']):
             if not user.is_active:
                 raise serializers.ValidationError('Учётная запись отключена.')
+            if not email_verified(user):
+                # Пароль верный, но адрес ещё не подтверждён (ТЗ п.9.3).
+                # Текст подсказывает, что делать дальше: без этого человек
+                # видел бы «неверный пароль» и менял бы его по кругу.
+                # Код нужен клиенту, чтобы отличить этот случай от
+                # неверного пароля, не сверяя текст сообщения.
+                raise serializers.ValidationError(
+                    'Email не подтверждён. Перейдите по ссылке из '
+                    'письма или запросите письмо повторно.',
+                    code='email_not_verified',
+                )
             attrs['user'] = user
             return attrs
 

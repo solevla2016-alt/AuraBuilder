@@ -61,6 +61,14 @@ export interface PlatformConfig {
   mode: 'cloud' | 'self-hosted';
   registrationOpen: boolean;
   billingEnabled: boolean;
+  /** Требуется ли подтверждение email перед входом (ТЗ п.9.3). */
+  emailVerificationRequired: boolean;
+}
+
+/** Ответ регистрации: профиль и признак, ждать ли письмо. */
+export interface RegisterResult {
+  user: UserProfile;
+  emailVerificationRequired: boolean;
 }
 
 /** Тариф из шкалы (ТЗ п.17.1). null в лимите — без ограничения. */
@@ -287,13 +295,42 @@ export const api = {
     return result;
   },
 
-  /** Регистрация. Токены не выдаются: подтверждение email — этап 8. */
-  register(payload: RegisterPayload): Promise<UserProfile> {
-    return request<UserProfile>('/auth/register/', {
+  /**
+   * Регистрация. Токены не выдаются: при включённом подтверждении email
+   * (ТЗ п.9.3) сначала нужно перейти по ссылке из письма.
+   */
+  register(payload: RegisterPayload): Promise<RegisterResult> {
+    return request<RegisterResult>('/auth/register/', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
+
+  /**
+   * Подтверждение адреса по ключу из письма.
+   *
+   * Сервер сразу выдаёт токены: ключ одноразовый, а переход по ссылке
+   * уже доказал доступ к почте. Возвращаем профиль вместе с токенами,
+   * чтобы экрану не пришлось делать ещё один запрос за /auth/me/.
+   */
+  async confirmEmail(token: string): Promise<UserProfile> {
+    const result = await request<{ access: string; refresh: string; user: UserProfile }>(
+      '/auth/confirm-email/',
+      { method: 'POST', body: JSON.stringify({ token }) },
+    );
+    setTokens(result.access, result.refresh);
+    return result.user;
+  },
+
+  /**
+   * Повторное письмо с подтверждением. Ответ одинаков для любого адреса:
+   * по нему нельзя узнать, зарегистрирован ли человек.
+   */
+  resendConfirmation: (email: string) =>
+    request<{ detail: string }>('/auth/confirm-email/resend/', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
 
   /**
    * Письмо со ссылкой восстановления.

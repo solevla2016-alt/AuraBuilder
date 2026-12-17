@@ -38,16 +38,22 @@ REGISTER_PAYLOAD = {
 
 
 class ConfigEndpointTests(TestCase):
+    @override_settings(REQUIRE_EMAIL_VERIFICATION=True)
     def test_cloud_config_is_public_and_open(self):
         response = self.client.get('/api/config/')
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json(),
-            {'mode': 'cloud', 'registrationOpen': True, 'billingEnabled': True},
+            {
+                'mode': 'cloud',
+                'registrationOpen': True,
+                'billingEnabled': True,
+                'emailVerificationRequired': True,
+            },
         )
 
-    @override_settings(**SELF_HOSTED)
+    @override_settings(**SELF_HOSTED, REQUIRE_EMAIL_VERIFICATION=False)
     def test_self_hosted_hides_registration_and_billing(self):
         response = self.client.get('/api/config/')
 
@@ -58,6 +64,7 @@ class ConfigEndpointTests(TestCase):
                 'mode': 'self-hosted',
                 'registrationOpen': False,
                 'billingEnabled': False,
+                'emailVerificationRequired': False,
             },
         )
 

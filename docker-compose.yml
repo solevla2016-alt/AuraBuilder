@@ -155,14 +155,20 @@ services:
       EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
       DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-no-reply@aurabuilder.ru}
       DJANGO_EMAIL_BACKEND: ${DJANGO_EMAIL_BACKEND:-django.core.mail.backends.smtp.EmailBackend}
+      # Резервный канал после трёх ошибок основного SMTP (ТЗ п.13.1).
+      EMAIL_FALLBACK_BACKEND: ${EMAIL_FALLBACK_BACKEND:-django.core.mail.backends.locmem.EmailBackend}
+      # Подтверждение email при регистрации (ТЗ п.9.3). Пусто — по
+      # режиму: в облаке при DEBUG=0 включено, в self-hosted выключено.
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-}
       # Кольцо ключей шифрования чужих секретов (1С, Telegram, хостинги).
       # Без него сохранение секрета отвечает 503 с объяснением: платформа
       # не хранит пароли открытыми. Формат id:base64, создаётся командой
       # `manage.py secret_key --generate`. Пусто — секреты недоступны.
       DJANGO_SECRET_ENCRYPTION_KEYS: ${DJANGO_SECRET_ENCRYPTION_KEYS:-}
-      # Внешний адрес платформы: попадает в ссылку Mini App и в настройку
-      # кнопки меню бота. Пусто — ссылки ведут на localhost и работают
-      # только на самой машине.
+      # Внешний адрес платформы: попадает в ссылки из писем
+      # (/confirm-email/, /reset-password/), в ссылку Mini App и в
+      # настройку кнопки меню бота. Пусто — ссылки в письмах будут
+      # относительными, а бот получит localhost; в эксплуатации обязателен.
       PLATFORM_BASE_URL: ${PLATFORM_BASE_URL:-}
       # Внешний адрес опубликованных сайтов. Пусто — относительный
       # префикс /sites/<адрес>/.

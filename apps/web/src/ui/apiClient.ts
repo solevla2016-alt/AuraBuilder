@@ -29,6 +29,9 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Машиночитаемая причина, если сервер её прислал (например,
+     *  `email_not_verified`). Текст ошибки можно менять, код — нет. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -65,13 +68,21 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     // Текст ошибки с сервера полезнее «500»: он уже провалидирован.
     let detail = `${res.status}`;
+    let code: string | undefined;
     try {
       const body = (await res.json()) as unknown;
       detail = extractDetail(body) ?? detail;
+      if (
+        body !== null &&
+        typeof body === 'object' &&
+        typeof (body as Record<string, unknown>)['code'] === 'string'
+      ) {
+        code = (body as Record<string, string>)['code'];
+      }
     } catch {
       // ответ не JSON — оставляем код
     }
-    throw new ApiError(detail, res.status);
+    throw new ApiError(detail, res.status, code);
   }
 
   if (res.status === 204) return undefined as T;

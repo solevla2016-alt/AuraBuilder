@@ -186,3 +186,56 @@ class PasswordReset(models.Model):
     def usable(self) -> bool:
         """Ключ ещё можно применить."""
         return self.used_at is None and not self.expired
+
+
+class EmailConfirmation(models.Model):
+    """Подтверждение адреса электронной почты (ТЗ п.9.3).
+
+    Ключ из письма, как и в восстановлении пароля, хранится только
+    хэшем: копия базы не должна позволять подтвердить чужой адрес.
+    Подтверждение отдельной таблицей, а не полем пользователя: стандартная
+    модель Django — чужая таблица, а менять её ради одного флага значило
+    бы вести собственную модель пользователя и переписывать все ссылки.
+
+    `email` хранится рядом с ключом: если человек сменит адрес, старая
+    ссылка подтверждала бы уже не тот адрес и должна перестать работать.
+    `confirmed_at` и `invalidated_at` разделены намеренно: погашенный
+    повторной отправкой ключ — не подтверждение адреса.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='email_confirmations',
+    )
+    email = models.EmailField()
+    key_hash = models.CharField(max_length=64, db_index=True, unique=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    expires_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    invalidated_at = models.DateTimeField(null=True, blank=True)
+
+    #: Сколько живёт ссылка (ТЗ п.7.6.6): сутки. Дольше, чем у
+    #: восстановления пароля: письмо с подтверждением часто открывают на
+    #: следующий день, а цена ошибки здесь — повторная отправка.
+    TTL_HOURS = 24
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['user', 'email'])]
+
+    def __str__(self) -> str:
+        return f'Подтверждение {self.email} ({self.created_at:%d.%m %H:%M})'
+
+    @property
+    def expired(self) -> bool:
+        return timezone.now() >= self.expires_at
+
+    @property
+    def usable(self) -> bool:
+        """Ключ ещё можно применить."""
+        return (
+            self.confirmed_at is None
+            and self.invalidated_at is None
+            and not self.expired
+        )

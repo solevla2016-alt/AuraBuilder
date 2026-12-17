@@ -16,6 +16,7 @@ import { AcademyScreen } from './ui/AcademyScreen';
 import { SubscriptionScreen } from './ui/SubscriptionScreen';
 import { AssistantScreen } from './ui/AssistantScreen';
 import { ResetPasswordScreen } from './ui/ResetPasswordScreen';
+import { ConfirmEmailScreen } from './ui/ConfirmEmailScreen';
 import { MembersScreen } from './ui/MembersScreen';
 import { Icon } from './ui/icons';
 import { api, clearTokens, onSessionExpired, type PlatformConfig, type UserProfile } from './ui/api';
@@ -58,6 +59,11 @@ export function App() {
   // после смены пароля адрес очищается, чтобы ссылка не осталась в
   // истории браузера и не открывалась повторно.
   const [resetLink, setResetLink] = useState<{ token: string } | null>(readResetLink);
+  // Ссылка подтверждения email (ТЗ п.9.3) устроена так же: путь
+  // узнаётся из адресной строки один раз и снимается после действия.
+  const [confirmLink, setConfirmLink] = useState<{ token: string } | null>(
+    readConfirmLink,
+  );
 
   // Режим сервера нужен экрану входа до появления токена. Ошибка не
   // блокирует вход: если /api/config/ недоступен, показываем облачный
@@ -117,6 +123,20 @@ export function App() {
     setResetLink(null);
   }, []);
 
+  // Адрес подтверждён, сервер уже выдал токены (api.confirmEmail).
+  // Ключ одноразовый, поэтому адрес со ссылкой убираем из истории.
+  const finishConfirm = useCallback((profile: UserProfile) => {
+    window.history.replaceState(null, '', '/');
+    setConfirmLink(null);
+    setUser(profile);
+    setScreen({ name: 'dashboard' });
+  }, []);
+
+  const leaveConfirm = useCallback(() => {
+    window.history.replaceState(null, '', '/');
+    setConfirmLink(null);
+  }, []);
+
   return (
     <>
       <button
@@ -135,10 +155,17 @@ export function App() {
           onDone={finishReset}
           onRequestNew={requestNewResetLink}
         />
+      ) : confirmLink ? (
+        <ConfirmEmailScreen
+          token={confirmLink.token}
+          onDone={finishConfirm}
+          onBack={leaveConfirm}
+        />
       ) : booting ? null : user === null ? (
         <AuthScreen
           onSignedIn={(profile) => setUser(profile)}
           registrationOpen={config?.registrationOpen ?? true}
+          emailVerificationRequired={config?.emailVerificationRequired ?? false}
         />
       ) : screen.name === 'dashboard' ? (
         <ProjectListScreen
@@ -250,6 +277,14 @@ export function App() {
 function readResetLink(): { token: string } | null {
   const path = window.location.pathname.replace(/\/+$/, '');
   if (path !== '/reset-password') return null;
+  const token = new URLSearchParams(window.location.search).get('token') ?? '';
+  return { token };
+}
+
+/** Разбирает адрес ссылки подтверждения email так же, как сброса пароля. */
+function readConfirmLink(): { token: string } | null {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  if (path !== '/confirm-email') return null;
   const token = new URLSearchParams(window.location.search).get('token') ?? '';
   return { token };
 }
