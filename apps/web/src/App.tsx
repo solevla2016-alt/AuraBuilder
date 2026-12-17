@@ -17,9 +17,18 @@ import { SubscriptionScreen } from './ui/SubscriptionScreen';
 import { AssistantScreen } from './ui/AssistantScreen';
 import { ResetPasswordScreen } from './ui/ResetPasswordScreen';
 import { ConfirmEmailScreen } from './ui/ConfirmEmailScreen';
+import { SecurityScreen } from './ui/SecurityScreen';
 import { MembersScreen } from './ui/MembersScreen';
 import { Icon } from './ui/icons';
-import { api, clearTokens, onSessionExpired, type PlatformConfig, type UserProfile } from './ui/api';
+import {
+  api,
+  clearTokens,
+  onSessionExpired,
+  type ConfirmEmailResult,
+  type PasswordResetResult,
+  type PlatformConfig,
+  type UserProfile,
+} from './ui/api';
 import type { Project } from './ui/project';
 
 /**
@@ -46,6 +55,7 @@ type Screen =
   | { name: 'assistant'; project: Project }
   | { name: 'academy' }
   | { name: 'members'; project: Project }
+  | { name: 'security' }
   | { name: 'subscription' };
 
 export function App() {
@@ -64,6 +74,12 @@ export function App() {
   const [confirmLink, setConfirmLink] = useState<{ token: string } | null>(
     readConfirmLink,
   );
+  /**
+   * Пояснение на экране входа после перехода по ссылке из письма, когда
+   * у аккаунта включена 2FA: сервер токенов не выдал, и человек должен
+   * войти паролем и кодом. Сбрасывается при успешном входе.
+   */
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
   // Режим сервера нужен экрану входа до появления токена. Ошибка не
   // блокирует вход: если /api/config/ недоступен, показываем облачный
@@ -108,13 +124,20 @@ export function App() {
     });
   }, []);
 
-  // Пароль сменён, сервер уже выдал токены (api.confirmPasswordReset).
-  // Адрес со ссылкой убирается из истории: ключ одноразовый, но
-  // оставлять его в закладках и в истории всё равно незачем.
-  const finishReset = useCallback((profile: UserProfile) => {
+  // Пароль сменён. Если у аккаунта нет 2FA, сервер уже выдал токены и
+  // профиль. Если 2FA включена, сброс пароля её не обходит: убираем
+  // ссылку из истории и отправляем человека на вход с подсказкой.
+  const finishReset = useCallback((result: PasswordResetResult) => {
     window.history.replaceState(null, '', '/');
     setResetLink(null);
-    setUser(profile);
+    if ('twoFactorRequired' in result) {
+      setLoginNotice(
+        result.detail ??
+          'Пароль обновлён. Войдите с новым паролем и кодом из приложения-аутентификатора.',
+      );
+      return;
+    }
+    setUser(result);
     setScreen({ name: 'dashboard' });
   }, []);
 
@@ -123,12 +146,20 @@ export function App() {
     setResetLink(null);
   }, []);
 
-  // Адрес подтверждён, сервер уже выдал токены (api.confirmEmail).
-  // Ключ одноразовый, поэтому адрес со ссылкой убираем из истории.
-  const finishConfirm = useCallback((profile: UserProfile) => {
+  // Адрес подтверждён. Без 2FA сервер уже выдал токены; с 2FA —
+  // переход по письму не обходит второй фактор, и человек входит
+  // обычным путём с кодом. Ключ одноразовый, адрес убираем из истории.
+  const finishConfirm = useCallback((result: ConfirmEmailResult) => {
     window.history.replaceState(null, '', '/');
     setConfirmLink(null);
-    setUser(profile);
+    if ('twoFactorRequired' in result) {
+      setLoginNotice(
+        result.detail ??
+          'Email подтверждён. Войдите с паролем и кодом из приложения-аутентификатора.',
+      );
+      return;
+    }
+    setUser(result);
     setScreen({ name: 'dashboard' });
   }, []);
 
@@ -163,7 +194,11 @@ export function App() {
         />
       ) : booting ? null : user === null ? (
         <AuthScreen
-          onSignedIn={(profile) => setUser(profile)}
+          onSignedIn={(profile) => {
+            setLoginNotice(null);
+            setUser(profile);
+          }}
+          initialNotice={loginNotice}
           registrationOpen={config?.registrationOpen ?? true}
           emailVerificationRequired={config?.emailVerificationRequired ?? false}
         />
@@ -173,8 +208,14 @@ export function App() {
           onOpen={(project) => setScreen({ name: 'editor', project })}
           onOpenAcademy={() => setScreen({ name: 'academy' })}
           onOpenSubscription={() => setScreen({ name: 'subscription' })}
+          onOpenSecurity={() => setScreen({ name: 'security' })}
           onOpenMembers={(project) => setScreen({ name: 'members', project })}
           onSignOut={signOut}
+        />
+      ) : screen.name === 'security' ? (
+        <SecurityScreen
+          user={user}
+          onBack={() => setScreen({ name: 'dashboard' })}
         />
       ) : screen.name === 'academy' ? (
         <AcademyScreen onBack={() => setScreen({ name: 'dashboard' })} />

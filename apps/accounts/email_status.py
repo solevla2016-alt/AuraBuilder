@@ -12,6 +12,14 @@ from django.conf import settings
 
 from .models import EmailConfirmation
 
+#: Текст отказа для неподтверждённого адреса. Один на вход по паролю и
+#: на второй шаг 2FA: человек должен видеть одну и ту же подсказку, а
+#: клиент — отличать этот случай по коду `email_not_verified`.
+EMAIL_NOT_VERIFIED_DETAIL = (
+    'Email не подтверждён. Перейдите по ссылке из письма или запросите '
+    'письмо повторно.'
+)
+
 
 def email_verification_required() -> bool:
     """Требуется ли подтверждение адреса при входе."""

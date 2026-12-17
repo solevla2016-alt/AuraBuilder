@@ -17,9 +17,13 @@
 
 from __future__ import annotations
 
+import uuid
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
+from secretstore.services import SecretMixin
 
 
 class Role(models.TextChoices):
@@ -239,3 +243,67 @@ class EmailConfirmation(models.Model):
             and self.invalidated_at is None
             and not self.expired
         )
+
+
+class TwoFactor(SecretMixin, models.Model):
+    """Подключённый второй фактор входа (ТЗ п.7.7.3).
+
+    Ключ TOTP — такой же секрет, как пароль от хостинга: по нему
+    генерируются коды входа, поэтому в базе он лежит зашифрованным
+    кольцом `DJANGO_SECRET_ENCRYPTION_KEYS` (`SecretMixin`).
+
+    `confirmed_at` отделяет начатую настройку от включённой: ключ,
+    который человек ещё не проверил кодом, не должен требовать второй
+    фактор при входе — иначе потеря страницы настройки заперла бы его
+    снаружи. `last_used_counter` — номер последнего принятого шага
+    TOTP: без него один и тот же код можно было бы применить повторно
+    в течение 30 секунд (а с допуском часов — до полутора минут).
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='two_factor',
+    )
+    #: Идентификатор для контекста шифрования: он известен до сохранения,
+    #: поэтому шифротекст нельзя перенести в запись другого пользователя.
+    secret_token = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    secret_encrypted = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_used_counter = models.BigIntegerField(default=-1)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self) -> str:
+        state = 'включён' if self.confirmed_at else 'не подтверждён'
+        return f'2FA пользователя {self.user_id}: {state}'
+
+    @property
+    def confirmed(self) -> bool:
+        return self.confirmed_at is not None
+
+
+class TwoFactorRecoveryCode(models.Model):
+    """Резервный код на случай потери приложения-аутентификатора.
+
+    Хранится только SHA-256, как ключи из писем: копия базы не должна
+    давать кодов входа. Код одноразовый — использованный помечается, а
+    не удаляется, чтобы по журналу было видно, сколько осталось.
+    """
+
+    device = models.ForeignKey(
+        TwoFactor,
+        on_delete=models.CASCADE,
+        related_name='recovery_codes',
+    )
+    code_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self) -> str:
+        return f'Резервный код 2FA пользователя {self.device.user_id}'

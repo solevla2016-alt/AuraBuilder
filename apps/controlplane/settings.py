@@ -550,6 +550,20 @@ REQUIRE_EMAIL_VERIFICATION = env_flag(
     'REQUIRE_EMAIL_VERIFICATION', not DEBUG and not SELF_HOSTED,
 )
 
+# Двухфакторная аутентификация администраторов платформы (ТЗ п.7.7.3).
+# В облаке при DEBUG=0 обязательна: суперпользователь без TOTP получает
+# только challenge на настройку. В self-hosted и разработке по умолчанию
+# выключена, чтобы установщик после createsuperuser не остался без входа.
+# Остальные пользователи могут включить 2FA добровольно.
+REQUIRE_2FA_FOR_STAFF = env_flag(
+    'REQUIRE_2FA_FOR_STAFF', not DEBUG and not SELF_HOSTED,
+)
+
+# Сколько живёт подписанный challenge между паролем и кодом TOTP.
+# Пять минут: человек успевает открыть приложение, а украденный
+# challenge не остаётся полезным надолго.
+TWO_FACTOR_CHALLENGE_MAX_AGE = 300
+
 # --- Логирование --------------------------------------------------------
 
 LOGGING = {

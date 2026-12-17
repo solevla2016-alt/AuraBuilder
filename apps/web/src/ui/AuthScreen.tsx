@@ -38,18 +38,30 @@
  *    без отдельного поля кнопка «отправить ещё раз» была бы недоступна.
  *    Вход с неподтверждённым адресом сразу открывает этот режим,
  *    отличая причину по коду ответа, а не по тексту сообщения.
+ *
+ * 8. Второй фактор — не отдельный экран, а продолжение входа. Сервер
+ *    после пароля возвращает challenge вместо токенов; здесь остаётся
+ *    одно поле кода. Пароль при этом очищается: он уже проверен, и
+ *    держать его в памяти формы незачем. Если администратору 2FA
+ *    обязательна и ещё не настроена, тот же шаг показывает ключ для
+ *    приложения-аутентификатора — без него войти нельзя.
  */
 
 import { useState } from 'react';
-import { ApiError, api, type LoginResult, type UserProfile } from './api';
+import { ApiError, api, type UserProfile } from './api';
 import { clearTokens, hasSession } from './api';
 
 type Mode = 'login' | 'register' | 'forgot' | 'resend';
+
+type TwoFactorState =
+  | { kind: 'login'; challenge: string }
+  | { kind: 'setup'; challenge: string; secret: string; otpauthUri: string };
 
 export function AuthScreen({
   onSignedIn,
   registrationOpen = true,
   emailVerificationRequired = false,
+  initialNotice = null,
 }: {
   /**
    * Передаётся профиль, а не пустой сигнал: иначе приложению пришлось
@@ -65,6 +77,12 @@ export function AuthScreen({
   registrationOpen?: boolean;
   /** Показывать ли подсказку про письмо после регистрации. */
   emailVerificationRequired?: boolean;
+  /**
+   * Пояснение, с которым экран открывается: например, после ссылки из
+   * письма для аккаунта с 2FA сервер не выдал токенов и просит войти
+   * с кодом.
+   */
+  initialNotice?: string | null;
 }) {
   const [mode, setMode] = useState<Mode>('login');
   const [login, setLogin] = useState('');
@@ -74,15 +92,50 @@ export function AuthScreen({
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Ответ сервера на запрос письма: одинаковый для любого адреса. */
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(initialNotice);
   /** Адрес, на который нужно повторно отправить письмо подтверждения. */
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  /** Шаг второго фактора после проверки пароля. */
+  const [twoFactor, setTwoFactor] = useState<TwoFactorState | null>(null);
+  /**
+   * Резервные коды после включения 2FA при обязательной настройке.
+   * Показываются один раз: в базе лежат только хэши, и если человек
+   * уйдёт с экрана, не сохранив их, восстановить коды будет нельзя.
+   */
+  const [recovery, setRecovery] = useState<{
+    codes: string[];
+    user: UserProfile;
+  } | null>(null);
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   // Конфигурация приходит после первого рендера. Если в этот момент
   // открыта вкладка регистрации, она должна исчезнуть вместе с формой,
   // а не остаться на экране с уже скрытой кнопкой.
   const effectiveMode: Mode =
     !registrationOpen && mode === 'register' ? 'login' : mode;
+
+  /**
+   * Переход ко второму шагу входа по ответу сервера. Для обязательной
+   * 2FA администратора сразу запрашивается ключ: без него войти нельзя,
+   * и отдельного экрана настроек у него ещё нет.
+   */
+  async function enterSecondFactor(
+    challenge: string,
+    setupRequired: boolean | undefined,
+  ) {
+    if (setupRequired) {
+      const setup = await api.startTwoFactorSetup(challenge);
+      setTwoFactor({ kind: 'setup', challenge, ...setup });
+    } else {
+      setTwoFactor({ kind: 'login', challenge });
+    }
+    setCode('');
+    setPassword('');
+    setPendingEmail(null);
+    setNotice(null);
+    setError(null);
+    setBusy(false);
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -108,7 +161,15 @@ export function AuthScreen({
         return;
       }
       if (effectiveMode === 'login') {
-        const result: LoginResult = await api.login(login.trim(), password);
+        const result = await api.login(login.trim(), password);
+        if ('challenge' in result) {
+          // Пароль верный, но токенов ещё нет: нужен второй фактор.
+          await enterSecondFactor(
+            result.challenge,
+            result.twoFactorSetupRequired,
+          );
+          return;
+        }
         setPendingEmail(null);
         onSignedIn(result.user);
       } else {
@@ -137,6 +198,14 @@ export function AuthScreen({
         // Подтверждение выключено (локальная разработка, self-hosted):
         // аккаунт готов сразу, поэтому входим без лишнего шага.
         const result = await api.login(username.trim(), password);
+        if ('challenge' in result) {
+          // На случай, если у нового аккаунта уже есть второй фактор.
+          await enterSecondFactor(
+            result.challenge,
+            result.twoFactorSetupRequired,
+          );
+          return;
+        }
         setPendingEmail(null);
         onSignedIn(result.user);
       }
@@ -167,6 +236,183 @@ export function AuthScreen({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitTwoFactor(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy || !twoFactor || !code.trim()) return;
+    setError(null);
+    setBusy(true);
+    try {
+      if (twoFactor.kind === 'login') {
+        const result = await api.loginTwoFactor(
+          twoFactor.challenge,
+          code.trim(),
+        );
+        setTwoFactor(null);
+        setCode('');
+        onSignedIn(result.user);
+        return;
+      }
+      const result = await api.enableTwoFactor(
+        code.trim(),
+        twoFactor.challenge,
+      );
+      if (!result.user) {
+        // Сервер при включении по challenge всегда отдаёт токены;
+        // если их нет, не показываем «вошли», а просим повторить.
+        setError('Не удалось завершить вход. Попробуйте ещё раз.');
+        setBusy(false);
+        return;
+      }
+      setTwoFactor(null);
+      setCode('');
+      // Новый администратор обязан сохранить резервные коды до входа:
+      // это единственный момент, когда сервер показывает их открытым
+      // текстом.
+      setRecovery({ codes: result.recoveryCodes, user: result.user });
+      setBusy(false);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'two_factor_challenge_invalid') {
+        // Пропуск истёк (или 2FA уже изменили): начинаем вход заново.
+        setTwoFactor(null);
+        setCode('');
+        setMode('login');
+      }
+      setError(authErrorText(e));
+      setBusy(false);
+    }
+  }
+
+  function leaveTwoFactor() {
+    setTwoFactor(null);
+    setCode('');
+    setError(null);
+    setMode('login');
+  }
+
+  if (recovery) {
+    return (
+      <main className="auth">
+        <section className="auth__card">
+          <div className="auth__brand">
+            <span className="auth__mark" aria-hidden="true" />
+            <h1>AuraBuilder</h1>
+          </div>
+
+          <h2 className="auth__heading">Резервные коды</h2>
+          <p className="auth__text">
+            Сохраните коды в надёжном месте. Каждый код работает один раз
+            и заменяет код из приложения, если телефон потеряется. Сервер
+            больше не покажет их — в базе хранятся только хэши.
+          </p>
+          <ul className="auth__codes">
+            {recovery.codes.map((value) => (
+              <li key={value}>
+                <code>{value}</code>
+              </li>
+            ))}
+          </ul>
+          <button
+            className="auth__submit"
+            type="button"
+            onClick={() => {
+              const user = recovery.user;
+              setRecovery(null);
+              onSignedIn(user);
+            }}
+          >
+            Я сохранил коды, войти
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (twoFactor) {
+    return (
+      <main className="auth">
+        <form className="auth__card" onSubmit={submitTwoFactor} noValidate>
+          <div className="auth__brand">
+            <span className="auth__mark" aria-hidden="true" />
+            <h1>AuraBuilder</h1>
+          </div>
+
+          <h2 className="auth__heading">
+            {twoFactor.kind === 'login'
+              ? 'Подтверждение входа'
+              : 'Защита аккаунта администратора'}
+          </h2>
+
+          {twoFactor.kind === 'setup' ? (
+            <>
+              <p className="auth__text">
+                Администратору платформы нужен второй фактор входа.
+                Добавьте ключ в приложение-аутентификатор (Яндекс Ключ
+                и совместимые) — вручную или по ссылке.
+              </p>
+              <div className="auth__field">
+                <span className="auth__label">Ключ для ручного ввода</span>
+                <code className="auth__secret">
+                  {formatSecret(twoFactor.secret)}
+                </code>
+              </div>
+              <a
+                className="auth__link auth__link--center"
+                href={twoFactor.otpauthUri}
+              >
+                Открыть в приложении
+              </a>
+              <p className="auth__text">
+                Затем введите код из приложения, чтобы включить защиту
+                и войти.
+              </p>
+            </>
+          ) : (
+            <p className="auth__text">
+              Введите шестизначный код из приложения-аутентификатора
+              или резервный код.
+            </p>
+          )}
+
+          <label className="auth__field">
+            <span className="auth__label">Код подтверждения</span>
+            <input
+              className="auth__input"
+              name="code"
+              inputMode="text"
+              autoComplete="one-time-code"
+              autoFocus
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              required
+            />
+          </label>
+
+          {error ? (
+            <p className="auth__error" role="alert">
+              {error}
+            </p>
+          ) : null}
+
+          <button className="auth__submit" type="submit" disabled={busy}>
+            {busy
+              ? 'Подождите…'
+              : twoFactor.kind === 'login'
+                ? 'Войти'
+                : 'Включить защиту'}
+          </button>
+
+          <button
+            type="button"
+            className="auth__link auth__link--center"
+            onClick={leaveTwoFactor}
+          >
+            Вернуться ко входу
+          </button>
+        </form>
+      </main>
+    );
   }
 
   return (
@@ -432,4 +678,9 @@ export function requiresAuth(): boolean {
 /** Сброс сессии при истечении токенов. */
 export function resetSession(): void {
   clearTokens();
+}
+
+/** Ключ TOTP группами по четыре символа: так его не перепутать при вводе. */
+function formatSecret(secret: string): string {
+  return secret.replace(/(.{4})/g, '$1 ').trim();
 }

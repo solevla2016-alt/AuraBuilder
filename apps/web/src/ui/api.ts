@@ -45,6 +45,52 @@ export interface LoginResult {
   user: UserProfile;
 }
 
+/**
+ * Ответ входа, когда пароля мало (ТЗ п.7.7.3).
+ *
+ * `twoFactorRequired` — 2FA уже включена, нужен код из приложения или
+ * резервный код. `twoFactorSetupRequired` — администратору платформы
+ * 2FA обязательна, и сервер пока разрешает только настроить её.
+ */
+export interface TwoFactorChallenge {
+  challenge: string;
+  twoFactorRequired?: boolean;
+  twoFactorSetupRequired?: boolean;
+}
+
+export type LoginResponse = LoginResult | TwoFactorChallenge;
+
+/** Ключ TOTP и ссылка otpauth:// для приложения-аутентификатора. */
+export interface TwoFactorSetup {
+  secret: string;
+  otpauthUri: string;
+}
+
+export interface TwoFactorStatus {
+  enabled: boolean;
+  required: boolean;
+  recoveryCodesLeft: number;
+}
+
+export interface TwoFactorEnableResult {
+  detail: string;
+  recoveryCodes: string[];
+  /** Токены приходят только при включении по challenge администратора. */
+  access?: string;
+  refresh?: string;
+  user?: UserProfile;
+}
+
+/** Подтверждение email: профиль с токенами либо просьба пройти 2FA. */
+export type ConfirmEmailResult =
+  | UserProfile
+  | { twoFactorRequired: true; detail?: string | undefined };
+
+/** Смена пароля: профиль с токенами либо просьба пройти 2FA. */
+export type PasswordResetResult =
+  | UserProfile
+  | { twoFactorRequired: true; detail?: string | undefined };
+
 export interface RegisterPayload {
   username: string;
   email: string;
@@ -286,14 +332,61 @@ export const api = {
    * Вход по логину или email. Возвращает профиль вместе с токенами,
    * чтобы экран входа не делал второй запрос за данными пользователя.
    */
-  async login(login: string, password: string): Promise<LoginResult> {
-    const result = await request<LoginResult>('/auth/login/', {
+  async login(login: string, password: string): Promise<LoginResponse> {
+    const result = await request<LoginResponse>('/auth/login/', {
       method: 'POST',
       body: JSON.stringify({ login, password }),
+    });
+    if ('access' in result) {
+      setTokens(result.access, result.refresh);
+    }
+    return result;
+  },
+
+  /** Второй шаг входа: код TOTP или резервный код по challenge. */
+  async loginTwoFactor(challenge: string, code: string): Promise<LoginResult> {
+    const result = await request<LoginResult>('/auth/login/2fa/', {
+      method: 'POST',
+      body: JSON.stringify({ challenge, code }),
     });
     setTokens(result.access, result.refresh);
     return result;
   },
+
+  /** Состояние 2FA для экрана безопасности. */
+  twoFactorStatus: () => request<TwoFactorStatus>('/auth/2fa/'),
+
+  /**
+   * Начинает настройку 2FA. Без challenge работает по access-токену
+   * из настроек, с challenge — для обязательной 2FA администратора.
+   */
+  startTwoFactorSetup: (challenge?: string) =>
+    request<TwoFactorSetup>('/auth/2fa/setup/', {
+      method: 'POST',
+      body: JSON.stringify(challenge ? { challenge } : {}),
+    }),
+
+  /** Включает 2FA по первому коду и возвращает резервные коды. */
+  async enableTwoFactor(
+    code: string,
+    challenge?: string,
+  ): Promise<TwoFactorEnableResult> {
+    const result = await request<TwoFactorEnableResult>('/auth/2fa/enable/', {
+      method: 'POST',
+      body: JSON.stringify(challenge ? { challenge, code } : { code }),
+    });
+    if (result.access && result.refresh) {
+      setTokens(result.access, result.refresh);
+    }
+    return result;
+  },
+
+  /** Отключает 2FA: нужны пароль и действующий код. */
+  disableTwoFactor: (password: string, code: string) =>
+    request<{ detail: string }>('/auth/2fa/disable/', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
 
   /**
    * Регистрация. Токены не выдаются: при включённом подтверждении email
@@ -313,11 +406,22 @@ export const api = {
    * уже доказал доступ к почте. Возвращаем профиль вместе с токенами,
    * чтобы экрану не пришлось делать ещё один запрос за /auth/me/.
    */
-  async confirmEmail(token: string): Promise<UserProfile> {
-    const result = await request<{ access: string; refresh: string; user: UserProfile }>(
+  async confirmEmail(token: string): Promise<ConfirmEmailResult> {
+    const result = await request<{
+      access?: string;
+      refresh?: string;
+      user?: UserProfile;
+      twoFactorRequired?: boolean;
+      detail?: string;
+    }>(
       '/auth/confirm-email/',
       { method: 'POST', body: JSON.stringify({ token }) },
     );
+    if (!result.access || !result.refresh || !result.user) {
+      // У аккаунта включена 2FA: переход по письму не должен её
+      // обходить, токены выдаст обычный вход с кодом.
+      return { twoFactorRequired: true, detail: result.detail };
+    }
     setTokens(result.access, result.refresh);
     return result.user;
   },
@@ -352,11 +456,24 @@ export const api = {
    * возвращается на экран входа: ключ одноразовый, а старые сессии уже
    * отозваны, и повторный ввод пароля ничего бы не проверял.
    */
-  async confirmPasswordReset(token: string, password: string): Promise<UserProfile> {
-    const result = await request<{ access: string; refresh: string }>(
+  async confirmPasswordReset(
+    token: string,
+    password: string,
+  ): Promise<PasswordResetResult> {
+    const result = await request<{
+      access?: string;
+      refresh?: string;
+      twoFactorRequired?: boolean;
+      detail?: string;
+    }>(
       '/auth/password-reset/confirm/',
       { method: 'POST', body: JSON.stringify({ token, password }) },
     );
+    if (!result.access || !result.refresh) {
+      // Сброс пароля не обходит 2FA: человек войдёт с новым паролем
+      // и кодом из приложения-аутентификатора.
+      return { twoFactorRequired: true, detail: result.detail };
+    }
     setTokens(result.access, result.refresh);
     return request<UserProfile>('/auth/me/');
   },

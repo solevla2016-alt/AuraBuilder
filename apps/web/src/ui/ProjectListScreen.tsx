@@ -32,6 +32,7 @@ export function ProjectListScreen({
   onOpen,
   onOpenAcademy,
   onOpenSubscription,
+  onOpenSecurity,
   onOpenMembers,
   onSignOut,
 }: {
@@ -41,6 +42,11 @@ export function ProjectListScreen({
   onOpenAcademy: () => void;
   /** Тариф и квоты: в self-hosted тарифов нет, ссылка скрыта. */
   onOpenSubscription: () => void;
+  /**
+   * Защита аккаунта: второй фактор входа. Доступна всем, потому что
+   * включить 2FA добровольно может любой пользователь.
+   */
+  onOpenSecurity: () => void;
   /**
    * Участники проекта. Кнопка показывается только владельцу: сервер
    * отвечает 403 остальным, а кнопка, ведущая в отказ, — тупик.
@@ -220,6 +226,9 @@ export function ProjectListScreen({
           ) : null}
           <button type="button" className="btn btn--ghost" onClick={onOpenAcademy}>
             Академия
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={onOpenSecurity}>
+            Безопасность
           </button>
           <button type="button" className="btn btn--ghost" onClick={onSignOut}>
             Выйти

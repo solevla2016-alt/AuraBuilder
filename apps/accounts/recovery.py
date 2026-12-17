@@ -25,6 +25,7 @@ from .models import PasswordReset
 from .permissions import IsAuthenticatedUser
 from .serializers import audit_account, get_client_ip
 from .tokens import hash_token
+from .two_factor import two_factor_enabled
 from .verification import mark_email_verified
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,16 @@ class PasswordResetConfirmView(APIView):
         # оставить входы того, кто был им до смены.
         _blackout(user)
         audit_account('password.reset.completed', user, request)
+
+        if two_factor_enabled(user):
+            # Ссылка из письма доказывает доступ к почте, но не владение
+            # вторым фактором. Иначе сброс пароля обходил бы 2FA: токены
+            # здесь не выдаём, человек входит обычным путём с кодом.
+            return Response({
+                'detail': 'Пароль обновлён. Войдите с новым паролем и '
+                          'кодом из приложения-аутентификатора.',
+                'twoFactorRequired': True,
+            })
 
         refresh = RefreshToken.for_user(user)
         return Response({

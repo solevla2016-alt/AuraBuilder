@@ -13,7 +13,7 @@
  */
 
 import { useState } from 'react';
-import { api, type UserProfile } from './api';
+import { api, type ConfirmEmailResult } from './api';
 import { authErrorText } from './AuthScreen';
 
 export function ConfirmEmailScreen({
@@ -23,8 +23,12 @@ export function ConfirmEmailScreen({
 }: {
   /** Ключ из адресной строки. Пустая строка — ссылка без ключа. */
   token: string;
-  /** Сервер подтвердил адрес и уже выдал токены. */
-  onDone: (user: UserProfile) => void;
+  /**
+   * Сервер подтвердил адрес. Обычно уже с токенами и профилем; если у
+   * аккаунта включена 2FA — только просьбу войти с кодом, чтобы
+   * переход по письму не обходил второй фактор.
+   */
+  onDone: (result: ConfirmEmailResult) => void;
   /** Уйти на экран входа, не подтверждая адрес. */
   onBack: () => void;
 }) {

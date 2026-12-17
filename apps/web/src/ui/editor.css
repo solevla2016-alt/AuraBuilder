@@ -1391,6 +1391,48 @@ select.prop__input option {
   color: var(--textDisabled);
 }
 
+/* Ключ TOTP показывается моноширинным шрифтом и с увеличенными
+   промежутками: его переписывают с экрана на бумагу или в телефон. */
+.auth__secret {
+  display: block;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--appBg);
+  color: var(--textPrimary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-base);
+  letter-spacing: 0.08em;
+  word-break: break-all;
+  user-select: all;
+}
+
+/* Резервные коды: сетка из двух колонок, чтобы десять кодов читались
+   как список, а не как абзац. */
+.auth__codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auth__codes li {
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--appBg);
+  text-align: center;
+}
+
+.auth__codes code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-sm);
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+
 .auth__heading {
   margin: 0;
   font-size: var(--text-lg);
@@ -1846,6 +1888,47 @@ select.prop__input option {
 .billing__panel p {
   margin: 0;
   color: var(--textSecondary);
+}
+
+/* Защита аккаунта: те же панели, что у тарифа, но с формой и ключом. */
+.security__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  max-width: 640px;
+}
+
+.security__panel p {
+  line-height: 1.5;
+}
+
+.security__warning {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  color: var(--danger);
+}
+
+.security__secret {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.security__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.security__actions {
+  display: flex;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+
+.security__codes {
+  max-width: 360px;
 }
 
 .billing__current {

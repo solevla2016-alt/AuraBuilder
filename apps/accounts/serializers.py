@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import serializers
 
-from .email_status import email_verified
+from .email_status import EMAIL_NOT_VERIFIED_DETAIL, email_verified
 from .models import AuditLog, Membership, Role, UserConsent
 
 User = get_user_model()
@@ -114,8 +114,7 @@ class LoginSerializer(serializers.Serializer):
                 # Код нужен клиенту, чтобы отличить этот случай от
                 # неверного пароля, не сверяя текст сообщения.
                 raise serializers.ValidationError(
-                    'Email не подтверждён. Перейдите по ссылке из '
-                    'письма или запросите письмо повторно.',
+                    EMAIL_NOT_VERIFIED_DETAIL,
                     code='email_not_verified',
                 )
             attrs['user'] = user

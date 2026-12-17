@@ -17,7 +17,7 @@
  */
 
 import { useState } from 'react';
-import { api, type UserProfile } from './api';
+import { api, type PasswordResetResult } from './api';
 import { authErrorText } from './AuthScreen';
 
 export function ResetPasswordScreen({
@@ -27,8 +27,12 @@ export function ResetPasswordScreen({
 }: {
   /** Ключ из адресной строки. Пустая строка — ссылка без ключа. */
   token: string;
-  /** Вызывается после смены пароля: сервер уже выдал новые токены. */
-  onDone: (user: UserProfile) => void;
+  /**
+   * Вызывается после смены пароля. Обычно сервер уже выдал токены и
+   * присылает профиль; если у аккаунта включена 2FA — только просьбу
+   * войти с кодом, потому что сброс пароля не обходит второй фактор.
+   */
+  onDone: (result: PasswordResetResult) => void;
   /** Уйти на экран входа, чтобы запросить новую ссылку. */
   onRequestNew: () => void;
 }) {

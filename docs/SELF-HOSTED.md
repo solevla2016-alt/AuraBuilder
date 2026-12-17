@@ -95,9 +95,17 @@ docker compose exec -e STEND_OWNER_PASSWORD='<пароль>' api \
 Эти и остальные настройки из `.env.example` проброшены в `compose`:
 `DJANGO_SECRET_ENCRYPTION_KEYS` (кольцо ключей), `PLATFORM_BASE_URL`,
 `PUBLICATION_BASE_URL`, `EMAIL_*`, `REQUIRE_EMAIL_VERIFICATION`,
-`AI_PROVIDER` и `YANDEX_GPT_*`. ИИ по умолчанию в режиме `auto`: с
-ключом и каталогом работает YandexGPT, без них — локальные правила,
-которым сеть не нужна.
+`REQUIRE_2FA_FOR_STAFF`, `AI_PROVIDER` и `YANDEX_GPT_*`. ИИ по
+умолчанию в режиме `auto`: с ключом и каталогом работает YandexGPT, без
+них — локальные правила, которым сеть не нужна.
+
+Двухфакторная аутентификация по TOTP (ТЗ п.7.7.3) доступна всем
+пользователям в разделе «Безопасность». В self-hosted она не обязательна
+даже для владельца (`REQUIRE_2FA_FOR_STAFF=0` по умолчанию): после
+установки и `createsuperuser` человек должен войти без дополнительной
+настройки. Если политика организации требует обязательный второй фактор,
+поставьте `REQUIRE_2FA_FOR_STAFF=1`. Потерянный телефон и резервные коды
+снимаются с сервера командой `python manage.py reset_2fa <логин>`.
 
 Почта: подтверждение email при регистрации в self-hosted выключено
 (`REQUIRE_EMAIL_VERIFICATION=0` по умолчанию) — владельца создаёт

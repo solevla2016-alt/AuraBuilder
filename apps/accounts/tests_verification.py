@@ -60,6 +60,9 @@ def key_from_mail() -> str:
 @override_settings(
     LOGIN_ATTEMPT_LIMIT=1000,
     REQUIRE_EMAIL_VERIFICATION=True,
+    # Здесь проверяется подтверждение адреса, а не 2FA: администратор
+    # платформы в этом классе входит без второго фактора.
+    REQUIRE_2FA_FOR_STAFF=False,
     PLATFORM_BASE_URL='https://aura.example',
 )
 class EmailVerificationTests(TestCase):

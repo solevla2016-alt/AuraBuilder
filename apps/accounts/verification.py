@@ -37,6 +37,7 @@ from .emails import confirm_email_body, send_mail
 from .models import EmailConfirmation
 from .serializers import UserSerializer, audit_account
 from .tokens import hash_token
+from .two_factor import two_factor_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +203,15 @@ class ConfirmEmailView(APIView):
             invalidated_at__isnull=True,
         ).exclude(pk=confirmation.pk).update(invalidated_at=now)
         audit_account('email.confirmed', user, request)
+
+        if two_factor_enabled(user):
+            # У аккаунта уже есть второй фактор — переход по письму не
+            # должен его обходить. Токены выдаст обычный вход с кодом.
+            return Response({
+                'detail': 'Email подтверждён. Войдите с паролем и кодом '
+                          'из приложения-аутентификатора.',
+                'twoFactorRequired': True,
+            })
 
         refresh = RefreshToken.for_user(user)
         return Response({

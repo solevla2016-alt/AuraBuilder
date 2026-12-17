@@ -36,6 +36,14 @@ from .serializers import (
     record_consent,
 )
 from .permissions import IsAuthenticatedUser
+from .sessions import issue_login_tokens
+from .two_factor import (
+    PURPOSE_LOGIN,
+    PURPOSE_SETUP,
+    make_challenge,
+    two_factor_enabled,
+    two_factor_required,
+)
 from .verification import issue_confirmation
 
 User = get_user_model()
@@ -117,17 +125,21 @@ class LoginView(APIView):
             raise ValidationError(errors)
         user = serializer.validated_data['user']
 
-        user.last_login = timezone.now()
-        user.save(update_fields=['last_login'])
-
-        refresh = RefreshToken.for_user(user)
-        return Response(
-            {
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-                'user': UserSerializer(user).data,
-            }
-        )
+        # Пароль верный, но это ещё не полный вход. Если 2FA включена,
+        # токенов до кода нет. Администратору платформы без 2FA токены
+        # тоже не выдаются: challenge позволяет только настроить второй
+        # фактор (ТЗ п.7.7.3).
+        if two_factor_enabled(user):
+            return Response({
+                'twoFactorRequired': True,
+                'challenge': make_challenge(user, PURPOSE_LOGIN),
+            })
+        if two_factor_required(user):
+            return Response({
+                'twoFactorSetupRequired': True,
+                'challenge': make_challenge(user, PURPOSE_SETUP),
+            })
+        return Response(issue_login_tokens(user))
 
 
 class LogoutView(APIView):

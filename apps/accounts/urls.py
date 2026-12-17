@@ -7,14 +7,30 @@
 
 from django.urls import path
 
-from . import recovery, verification, views
+from . import recovery, two_factor, verification, views
 
 urlpatterns = [
     # Регистрация и вход
     path('register/', views.RegisterView.as_view(), name='register'),
     path('login/', views.LoginView.as_view(), name='login'),
+    # Второй шаг входа по TOTP (ТЗ п.7.7.3). Объявлен после login/ —
+    # пути не пересекаются, но рядом видно весь сценарий входа.
+    path('login/2fa/', two_factor.LoginTwoFactorView.as_view(),
+         name='login-2fa'),
     path('refresh/', views.RefreshView.as_view(), name='token-refresh'),
     path('logout/', views.LogoutView.as_view(), name='logout'),
+
+    # Двухфакторная аутентификация: настройка, отключение и состояние.
+    # setup/enable принимают и access-токен, и короткий challenge
+    # администратора, которому 2FA обязательна.
+    path('2fa/', two_factor.TwoFactorStatusView.as_view(),
+         name='two-factor-status'),
+    path('2fa/setup/', two_factor.SetupTwoFactorView.as_view(),
+         name='two-factor-setup'),
+    path('2fa/enable/', two_factor.EnableTwoFactorView.as_view(),
+         name='two-factor-enable'),
+    path('2fa/disable/', two_factor.DisableTwoFactorView.as_view(),
+         name='two-factor-disable'),
 
     # Тикет для скачивания архивов: переход по ссылке не приносит
     # заголовок Authorization, поэтому авторизация едет в query.
